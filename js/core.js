@@ -3523,6 +3523,82 @@ function autoDisableAndSwitch(){
   return false;
 }
 
+/* =========================================================
+ *  ★ HLS 加载（含代理兜底）：直连（无 Referer）失败后，
+ *    自动改走同源 /proxy（服务端无 Referer + 流式 + m3u8 重写）
+ * =======================================================*/
+function hlsProxyUrl(u){
+  const o = location.origin;
+  if(!(o && o !== 'null' && /^https?:/i.test(o))) return u;
+  return `${o}/proxy?url=${encodeURIComponent(u)}&rewrite=1`;
+}
+function startHls(src){
+  const video = $('#video');
+  if(hlsInstance){ try{ hlsInstance.destroy(); }catch(e){} hlsInstance = null; }
+  showVideoLoading();
+  const hls = new Hls({
+    // ---- 缓冲策略 ----
+    maxBufferLength        : 30,
+    maxMaxBufferLength     : 90,
+    maxBufferSize          : 60 * 1000 * 1000,
+    backBufferLength       : 20,
+    // ---- 加载超时/重试 ----
+    manifestLoadingTimeOut : 15000,
+    manifestLoadingMaxRetry: 4,
+    manifestLoadingRetryDelay: 600,
+    levelLoadingTimeOut    : 15000,
+    levelLoadingMaxRetry   : 4,
+    levelLoadingRetryDelay : 600,
+    fragLoadingTimeOut     : 20000,
+    fragLoadingMaxRetry    : 5,
+    fragLoadingRetryDelay  : 600,
+    // ---- 解码/加载 ----
+    enableWorker           : true,
+    lowLatencyMode         : false,
+    startLevel             : -1,
+    capLevelToPlayerSize   : true,
+    abrEwmaDefaultEstimate : 800000,
+    // ---- 分片并发：加快缓冲填充，减少卡顿等待 ----
+    fragLoadPolicy         : {
+      default: { maxRounds: 6, maxLoadAttempts: 3, concurrentLoads: 3 }
+    }
+  });
+  hlsInstance = hls;
+  hls.loadSource(src);
+  hls.attachMedia(video);
+  hls.on(Hls.Events.MANIFEST_PARSED, () => {
+    const levels = hls.levels || [];
+    if(levels.length > 1){ state.hlsLevels = levels; state.hlsLevel = hls.currentLevel; renderQualityUI(); }
+    else{ state.hlsLevels = null; hideQualityUI(); }
+    if(state.resumeAt > 0) seekWithRetry(video, state.resumeAt, 0);
+  });
+  hls.on(Hls.Events.LEVEL_SWITCHED, (e, data) => {
+    if(state.hlsLevels){ state.hlsLevel = hls.autoLevelEnabled ? -1 : data.level; updateQualityUI(); }
+  });
+  hls.on(Hls.Events.ERROR, (e, data) => {
+    if(data.fatal){
+      console.warn('HLS error:', data);
+      hideVideoLoading();
+      // 直连失败 → 先改走同源 /proxy（服务端无 Referer），再谈禁用换线
+      if(!state.playProxyUsed){
+        const p = hlsProxyUrl(src);
+        if(p !== src){
+          state.playProxyUsed = true;
+          state.hlsAutoRetried = src;
+          startHls(p);
+          return;
+        }
+      }
+      // 代理也失败 → 禁用并自动切下一条可用线路（每 url 只处理一次防死循环）
+      if(state.hlsAutoRetried !== src){
+        state.hlsAutoRetried = src;
+        if(autoDisableAndSwitch()) return;
+      }
+      toast('视频加载失败，可能是资源失效，请换其他线路');
+    }
+  });
+}
+
 function playVideo(url){
   saveCurrentProgress(); clearOutro();
   state.currentUrl = ''; state.resumeAt = 0; state.resumeReason = '';
@@ -3541,60 +3617,12 @@ function playVideo(url){
   video.removeAttribute('src'); video.load(); resetQualityUI();
   state.currentUrl = url || ''; state.outroCancelled = false; lastProgressSave = 0;
   state.hlsAutoRetried = ''; // 每次新播放重置“自动换线”标记
+  state.playProxyUsed = false; // 每次新播放重置“已走代理兜底”标记
   showVideoLoading();
   const isM3u8 = /\.m3u8(\?|#|$)/i.test(url);
   if(isM3u8){
     if(window.Hls && Hls.isSupported()){
-      // 【卡顿优化】弱网友好参数：先保首帧再追缓冲；限制内存占用；分片并发拉取
-      hlsInstance = new Hls({
-        // ---- 缓冲策略 ----
-        maxBufferLength        : 30,    // 最多提前缓存 30s，避免占满内存/带宽
-        maxMaxBufferLength     : 90,
-        maxBufferSize          : 60 * 1000 * 1000,
-        backBufferLength       : 20,    // 已播片段回收上限
-        // ---- 加载超时/重试 ----
-        manifestLoadingTimeOut : 15000,
-        manifestLoadingMaxRetry: 4,
-        manifestLoadingRetryDelay: 600,
-        levelLoadingTimeOut    : 15000,
-        levelLoadingMaxRetry   : 4,
-        levelLoadingRetryDelay : 600,
-        fragLoadingTimeOut     : 20000,
-        fragLoadingMaxRetry    : 5,
-        fragLoadingRetryDelay  : 600,
-        // ---- 解码/加载 ----
-        enableWorker           : true,
-        lowLatencyMode         : false,
-        startLevel             : -1,
-        capLevelToPlayerSize   : true,
-        abrEwmaDefaultEstimate: 800000,
-        // ---- 分片并发：加快缓冲填充，减少卡顿等待 ----
-        fragLoadPolicy         : {
-          default: { maxRounds: 6, maxLoadAttempts: 3, concurrentLoads: 3 }
-        }
-      });
-      hlsInstance.loadSource(url); hlsInstance.attachMedia(video);
-      hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
-        const levels = hlsInstance.levels || [];
-        if(levels.length > 1){ state.hlsLevels = levels; state.hlsLevel = hlsInstance.currentLevel; renderQualityUI(); }
-        else{ state.hlsLevels = null; hideQualityUI(); }
-        if(state.resumeAt > 0) seekWithRetry(video, state.resumeAt, 0);
-      });
-      hlsInstance.on(Hls.Events.LEVEL_SWITCHED, (e, data) => {
-        if(state.hlsLevels){ state.hlsLevel = hlsInstance.autoLevelEnabled ? -1 : data.level; updateQualityUI(); }
-      });
-      hlsInstance.on(Hls.Events.ERROR, (e, data) => {
-        if(data.fatal){
-          console.warn('HLS error:', data);
-          hideVideoLoading();
-          // 【自动禁用】该线路播放失败 → 禁用并自动切下一条可用线路（每 url 只处理一次防死循环）
-          if(state.hlsAutoRetried !== url){
-            state.hlsAutoRetried = url;
-            if(autoDisableAndSwitch()) return;
-          }
-          toast('视频加载失败，可能是资源失效，请换其他线路');
-        }
-      });
+      startHls(url); // 直连（无 Referer），失败自动经同源 /proxy 兜底
     }else if(video.canPlayType('application/vnd.apple.mpegurl')){ video.src = url; hideQualityUI(); }
     else{ hideVideoLoading(); toast('当前浏览器不支持 HLS 播放'); return; }
   }else{
