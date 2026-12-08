@@ -58,18 +58,58 @@ function safeResolve(p) {
   return resolved;
 }
 
+// m3u8 清单重写：把 URI/分片/变体改指本代理（?rewrite=1 时调用，规避 CORS 与防盗链）
+function rewriteM3u8(text, baseUrl, proxyBase) {
+  const base = String(baseUrl || '').split(/[?#]/)[0];
+  const baseDir = base.slice(0, base.lastIndexOf('/') + 1);
+  const abs = (u) => {
+    if (/^https?:/i.test(u)) return u;
+    try { return new URL(u, base || baseDir).href; }
+    catch (e) {
+      try { return new URL(u, baseDir).href; }
+      catch (e2) { return u; }
+    }
+  };
+  const prox = (u) => proxyBase + encodeURIComponent(abs(u));
+  return text.split(/\r?\n/).map(line => {
+    if (/^#EXT-X-(KEY|MAP|MEDIA|I-FRAME-STREAM-INF|SESSION-KEY):/i.test(line)) {
+      return line.replace(/URI="([^"]+)"/g, (m, u) => 'URI="' + prox(u) + '"');
+    }
+    if (/^#/.test(line) || !line.trim()) return line;
+    return prox(line.trim());
+  }).join('\n');
+}
+
 // ---- 流式代理：边收边发，保留 Range / 状态码 / 关键响应头 ----
-async function handleProxy(req, res, target) {
+async function handleProxy(req, res, target, rewrite) {
   const ctl = new AbortController();
   // 大文件放宽到 60s；空闲无数据再中断，避免悬挂连接
   const timer = setTimeout(() => ctl.abort(), 60000);
   try {
     const headers = { 'User-Agent': UA, Accept: '*/*' };
-    if (req.headers.referer) headers.Referer = req.headers.referer;
-    if (req.headers.origin) headers.Origin = req.headers.origin;
+    // ★ 关键修复：不转发 Referer/Origin —— 视频 CDN 防盗链按 Referer 拦本站域名，
+    //   从而限速/拒绝直连播放。LibreTV 服务端同样只发 UA+Accept（无 Referer）绕过防盗链。
     if (req.headers.range) headers.Range = req.headers.range;
 
     const upstream = await fetch(target, { method: 'GET', headers, signal: ctl.signal });
+
+    // ★ m3u8 重写：?rewrite=1 时把分片/key/map 全部改指本代理（规避 CORS 与防盗链）
+    if (rewrite && (target.toLowerCase().split(/[?#]/, 1)[0].endsWith('.m3u8')
+        || /mpegurl/i.test(upstream.headers.get('content-type') || ''))) {
+      try {
+        const text = await upstream.text();
+        const host = req.headers.host || ('localhost:' + PORT);
+        const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
+        const out = rewriteM3u8(text, upstream.url || target, proto + '://' + host + '/proxy?url=');
+        res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
+        res.end(out);
+        return;
+      } catch (e) {
+        res.writeHead(502, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('m3u8 rewrite error: ' + e.message);
+        return;
+      }
+    }
 
     // 透传对播放器有用的响应头
     const pass = ['content-type', 'content-length', 'accept-ranges', 'content-range',
@@ -168,7 +208,12 @@ http.createServer((req, res) => {
       res.writeHead(400, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'text/plain; charset=utf-8' });
       return res.end('missing url param');
     }
-    return handleProxy(req, res, target);
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type');
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    const rewrite = url.searchParams.get('rewrite') === '1';
+    return handleProxy(req, res, target, rewrite);
   }
 
   // ---- 静态文件 ----

@@ -4,6 +4,8 @@
 <meta name="theme-color" content="#0a0c10">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<!-- ★ 卡顿根治：全站不发送 Referer（视频 CDN 防盗链按 Referer 拦本站域名；LibreTV 等效为服务端“无 Referer”请求） -->
+<meta name="referrer" content="no-referrer">
 <title>澪鸢 · 全网影视搜索</title>
 <!-- 修改处 1：网页图标 favicon -->
 <link rel="icon" href="picture/kuangsan.png">
@@ -80,7 +82,7 @@
       <button class="back-btn" onclick="downloadCurrentEpisode()">⬇ 下载当前集</button>
     </div>
     <div class="player-wrap" id="playerWrap">
-      <video id="video" playsinline preload="metadata" webkit-playsinline x5-playsinline x5-video-player-type="h5" x5-video-player-fullscreen="false"></video>
+      <video id="video" playsinline preload="metadata" referrerpolicy="no-referrer" webkit-playsinline x5-playsinline x5-video-player-type="h5" x5-video-player-fullscreen="false"></video>
       <div class="danmaku-layer" id="danmakuLayer"></div>
       <div class="v-loading" id="vLoading"><div class="spinner"></div></div>
       <div class="v-center" id="vCenter" onclick="togglePlay()">
