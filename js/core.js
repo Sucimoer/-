@@ -3433,8 +3433,11 @@ function preloadNextEpisode(){
   if(!ep || !ep.url || ep.url.startsWith('magnet:')) return;
   if(_preloadedNextUrl === ep.url) return;
   _preloadedNextUrl = ep.url;
-  // 仅发一个 no-cors GET 预热 DNS/TCP/CDN 缓存，失败静默
-  try{ fetch(ep.url, { mode:'no-cors', cache:'no-store' }).then(() => {}, () => {}); }catch(e){}
+  // 【卡顿优化】只对 m3u8 清单做轻量预热（DNS/TCP/CDN 缓存）；
+  // mp4/ts 整段预热会抢占当前播放带宽，反而造成卡顿，故跳过。失败静默。
+  if(/\.m3u8(\?|#|$)/i.test(ep.url)){
+    try{ fetch(ep.url, { mode:'no-cors', cache:'no-store' }).then(() => {}, () => {}); }catch(e){}
+  }
 }
 function startOutroCountdown(){
   if(state.outroRunning || state.outroCancelled) return;
@@ -3542,25 +3545,33 @@ function playVideo(url){
   const isM3u8 = /\.m3u8(\?|#|$)/i.test(url);
   if(isM3u8){
     if(window.Hls && Hls.isSupported()){
+      // 【卡顿优化】弱网友好参数：先保首帧再追缓冲；限制内存占用；分片并发拉取
       hlsInstance = new Hls({
-        maxBufferLength        : 60,
-        maxMaxBufferLength     : 180,
-        maxBufferSize          : 80 * 1000 * 1000,
-        backBufferLength       : 30,
-        manifestLoadingTimeOut : 20000,
+        // ---- 缓冲策略 ----
+        maxBufferLength        : 30,    // 最多提前缓存 30s，避免占满内存/带宽
+        maxMaxBufferLength     : 90,
+        maxBufferSize          : 60 * 1000 * 1000,
+        backBufferLength       : 20,    // 已播片段回收上限
+        // ---- 加载超时/重试 ----
+        manifestLoadingTimeOut : 15000,
         manifestLoadingMaxRetry: 4,
-        manifestLoadingRetryDelay: 800,
-        levelLoadingTimeOut    : 20000,
+        manifestLoadingRetryDelay: 600,
+        levelLoadingTimeOut    : 15000,
         levelLoadingMaxRetry   : 4,
-        levelLoadingRetryDelay : 800,
-        fragLoadingTimeOut     : 30000,
-        fragLoadingMaxRetry    : 6,
-        fragLoadingRetryDelay  : 800,
-        enableWorker          : true,
-        lowLatencyMode        : false,
-        startLevel            : -1,
-        capLevelToPlayerSize  : true,
-        abrEwmaDefaultEstimate: 800000
+        levelLoadingRetryDelay : 600,
+        fragLoadingTimeOut     : 20000,
+        fragLoadingMaxRetry    : 5,
+        fragLoadingRetryDelay  : 600,
+        // ---- 解码/加载 ----
+        enableWorker           : true,
+        lowLatencyMode         : false,
+        startLevel             : -1,
+        capLevelToPlayerSize   : true,
+        abrEwmaDefaultEstimate: 800000,
+        // ---- 分片并发：加快缓冲填充，减少卡顿等待 ----
+        fragLoadPolicy         : {
+          default: { maxRounds: 6, maxLoadAttempts: 3, concurrentLoads: 3 }
+        }
       });
       hlsInstance.loadSource(url); hlsInstance.attachMedia(video);
       hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -3694,6 +3705,7 @@ function proxyUrl(u){
   if(o && o !== 'null' && /^https?:/i.test(o)) return `${o}/proxy?url=${encodeURIComponent(u)}`;
   return u; // file:// 下无本地代理，回退直连（会跨域失败，页面会提示改用 localhost:8123）
 }
+
 function resolveUrl(base, u){
   if(/^https?:|^magnet:/i.test(u)) return u;
   try{ return new URL(u, base).href; }catch(e){ return u; }

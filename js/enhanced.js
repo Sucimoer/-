@@ -988,7 +988,12 @@ async function playCachedEpisodeById(id){
   if(typeof showVideoLoading === 'function') showVideoLoading();
 
   if(window.Hls && Hls.isSupported()){
-    hlsInstance = new Hls({ maxBufferLength: 60 });
+    hlsInstance = new Hls({
+      maxBufferLength: 30,
+      backBufferLength: 20,
+      enableWorker: true,
+      fragLoadPolicy: { default: { maxRounds: 6, maxLoadAttempts: 3, concurrentLoads: 3 } }
+    });
     hlsInstance.loadSource(m3u8Url);
     hlsInstance.attachMedia(video);
     hlsInstance.on(Hls.Events.ERROR, (e, data) => {
