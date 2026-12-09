@@ -1,0 +1,15 @@
+# Render 部署配置（Blueprint 方式可选；在 Render 面板手动新建 Web Service 也可）
+# 仓库推送到 GitHub 后，Render 连接该仓库：
+#   Build Command:  npm install   （本项目无第三方依赖，可留空）
+#   Start Command:  node server.js
+#   语言: Node, 版本 >= 18
+services:
+  - type: web
+    name: lingyuan
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      - key: NODE_VERSION
+        value: 18

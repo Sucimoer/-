@@ -4,8 +4,6 @@
 <meta name="theme-color" content="#0a0c10">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<!-- ★ 卡顿根治：全站不发送 Referer（视频 CDN 防盗链按 Referer 拦本站域名；LibreTV 等效为服务端“无 Referer”请求） -->
-<meta name="referrer" content="no-referrer">
 <title>澪鸢 · 全网影视搜索</title>
 <!-- 修改处 1：网页图标 favicon -->
 <link rel="icon" href="picture/kuangsan.png">
@@ -19,12 +17,12 @@
 <link rel="dns-prefetch" href="https://cdn.staticfile.org">
 
 <!-- 引入 CSS 样式 -->
-<link rel="stylesheet" href="css/style.css">
-<link rel="stylesheet" href="css/ai.css">
-<link rel="stylesheet" href="css/enhanced.css">
+<link rel="stylesheet" href="css/style.css?v=20261208">
+<link rel="stylesheet" href="css/ai.css?v=20261208">
+<link rel="stylesheet" href="css/enhanced.css?v=20261208">
 
 <!-- 依赖库加载器 -->
-<script src="js/lib-ready.js"></script>
+<script src="js/lib-ready.js?v=20261208"></script>
 </head>
 <body>
 
@@ -41,6 +39,7 @@
     <img class="mark" src="picture/kuangsan.png" alt="logo">
     <span>澪鸢</span>
   </div>
+  <button class="live-entry" id="liveEntry" onclick="openLive()" title="直播频道">📺 直播</button>
   <div class="search-wrap">
     <div class="searchbar">
       <input id="kw" type="text" placeholder="搜索影片、演员、导演…" autocomplete="off">
@@ -82,7 +81,7 @@
       <button class="back-btn" onclick="downloadCurrentEpisode()">⬇ 下载当前集</button>
     </div>
     <div class="player-wrap" id="playerWrap">
-      <video id="video" playsinline preload="metadata" referrerpolicy="no-referrer" webkit-playsinline x5-playsinline x5-video-player-type="h5" x5-video-player-fullscreen="false"></video>
+      <video id="video" playsinline preload="auto" webkit-playsinline x5-playsinline x5-video-player-type="h5" x5-video-player-fullscreen="false"></video>
       <div class="danmaku-layer" id="danmakuLayer"></div>
       <div class="v-loading" id="vLoading"><div class="spinner"></div></div>
       <div class="v-center" id="vCenter" onclick="togglePlay()">
@@ -164,6 +163,37 @@
       <button class="pf-tab" data-tab="offline" onclick="switchProfileTab('offline')">📥 离线缓存</button>
     </div>
     <div id="pfBody"></div>
+  </div>
+
+  <div id="view-live" class="view">
+    <div class="detail-actions">
+      <button class="back-btn" onclick="liveBack()">← 返回首页</button>
+      <span class="live-title">📺 电视直播</span>
+    </div>
+
+    <div class="live-player-wrap">
+      <video id="liveVideo" playsinline preload="auto" webkit-playsinline x5-playsinline x5-video-player-type="h5"></video>
+      <div class="v-loading" id="liveLoading"><div class="spinner"></div></div>
+      <div class="live-player-empty" id="liveEmpty">
+        <div class="big">📺</div>
+        <h3>选择下方频道开始观看</h3>
+        <p>央视频道、卫视、电影、少儿、纪录、体育等一网打尽，多线路自动切换备用源。</p>
+      </div>
+      <div class="live-player-meta" id="livePlayerMeta" style="display:none">
+        <span class="live-pm-name" id="livePmName">—</span>
+        <span class="live-pm-line" id="livePmLine"></span>
+        <span class="live-pm-status" id="livePmStatus"></span>
+      </div>
+    </div>
+
+    <div class="live-line-bar" id="liveLineBar" style="display:none"></div>
+
+    <div class="live-search">
+      <input id="liveKw" type="text" placeholder="搜索频道，如 CCTV、湖南卫视…" autocomplete="off" oninput="renderLiveChannels()">
+    </div>
+
+    <div class="live-tabs" id="liveTabs"></div>
+    <div class="live-grid" id="liveGrid"></div>
   </div>
 </main>
 
@@ -499,6 +529,14 @@
       <div class="hint" style="margin-top:12px">导入时<b>不会清空现有数据</b>，只把新数据源追加进来；网址重复的项会自动跳过，不会重复添加。</div>
     </div>
 
+    <div class="pane-title" style="margin-top:28px">数据源自动查找</div>
+    <div class="set-card">
+      <div class="sw-name">🔎 自动查找可用接口</div>
+      <div class="sw-desc" style="margin-bottom:12px">联网拉取社区公开的苹果CMS采集接口清单，逐个实测「搜索 + 播放地址」后再列出来。确认前不会改动现有数据源。</div>
+      <button class="mini-btn" style="width:100%" onclick="openAutoSourceFinder()">🔎 开始查找可用接口</button>
+      <div class="hint" id="asLastHint" style="margin-top:10px">上次查找：暂无记录</div>
+    </div>
+
     <div class="pane-title" style="margin-top:28px">离线缓存</div>
     <div class="set-card">
       <div class="sw-name">离线片库</div>
@@ -519,6 +557,41 @@
     </div>
   </section>
 </aside>
+
+<!-- ========== 自动查找可用接口 ========== -->
+<div class="clear-mask" id="asMask" onclick="closeAutoSourceFinder(event)"></div>
+<div class="clear-dialog" id="asDialog" style="width:min(720px,94vw)">
+  <div class="clear-head">
+    <div>
+      <h2>🔎 自动查找可用接口</h2>
+      <div class="sub" id="asSub">社区清单 → 逐个实测 → 你确认后加入数据源</div>
+    </div>
+    <button class="clear-close" onclick="closeAutoSourceFinder()">✕</button>
+  </div>
+  <div class="clear-body">
+    <div class="as-msg" id="asMsg">准备中…</div>
+    <div class="as-progress" id="asProgress" style="display:none">
+      <div class="as-progress-txt"><span id="asProgressTxt">正在检测…</span><b id="asProgressNum">0 / 0</b></div>
+      <div class="as-bar"><i id="asBar"></i></div>
+    </div>
+    <div class="as-tools" id="asTools" style="display:none">
+      <span>可用 <b id="asOkCount">0</b> 个</span>
+      <span class="sp"></span>
+      <button type="button" onclick="asCheckAll(true)">全选可用</button>
+      <button type="button" onclick="asCheckAll(false)">全不选</button>
+      <button type="button" onclick="startAutoSourceFinder()">🔄 重新查找</button>
+    </div>
+    <div class="as-list" id="asList"></div>
+  </div>
+  <div class="clear-foot">
+    <div class="clear-summary" id="asSummary">—</div>
+    <div class="clear-actions">
+      <button class="clear-btn ghost" id="asStopBtn" style="display:none" onclick="stopAutoSourceFinder()">停止检测</button>
+      <button class="clear-btn ghost" onclick="closeAutoSourceFinder()">取消</button>
+      <button class="clear-btn primary" id="asAddBtn" onclick="asAddSelected()" disabled>加入所选（0）</button>
+    </div>
+  </div>
+</div>
 
 <div class="clear-mask" id="clearMask" onclick="closeClearDialog(event)"></div>
 <div class="clear-dialog" id="clearDialog">
@@ -633,9 +706,10 @@
 </section>
 
 <!-- 引入 JS 逻辑 -->
-<script src="js/core.js"></script>
-<script src="js/ai.js"></script>
-<script src="js/enhanced.js"></script>
+<script src="js/live-data.js?v=20261208"></script>
+<script src="js/core.js?v=20261208"></script>
+<script src="js/ai.js?v=20261208"></script>
+<script src="js/enhanced.js?v=20261208"></script>
 <script>
 // PWA：仅 https / localhost 环境注册（file:// 打开不生效，静默跳过）
 if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){
