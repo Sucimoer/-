@@ -911,6 +911,8 @@ function fmtBytes(n){
 async function playCachedEpisodeById(id){
   const record = await offlineGet(id);
   if(!record) return toast('缓存不存在');
+  // 链接直下进来的整段视频（kind:'file'）不是 m3u8 分片，直接走 video.src
+  if(record.kind === 'file' && typeof playCachedFileById === 'function') return playCachedFileById(record);
   // 【优化】分批并行读取分片，避免数百个分片串行等待
   const blobs = new Array(record.segCount);
   const CHUNK = 24;
@@ -1051,7 +1053,7 @@ async function renderOfflineList(){
         <div class="off-poster">${r.pic ? `<img loading="lazy" src="${esc(r.pic)}" alt="" onerror="this.remove()">` : ''}</div>
         <div class="off-info">
           <div class="off-name">${esc(r.epName || ('第' + (r.epIdx + 1) + '集'))}</div>
-          <div class="off-meta">${fmtBytes(r.totalBytes)} · ${r.segCount} 个分片 · ${fmtWhen(r.createdAt)}</div>
+          <div class="off-meta">${fmtBytes(r.totalBytes)} · ${r.kind === 'file' ? '📥 整段视频' : r.segCount + ' 个分片'} · ${fmtWhen(r.createdAt)}</div>
         </div>
         <div class="off-acts">
           <button onclick="playCachedEpisodeById('${esc(r.id)}')">▶ 播放</button>
@@ -1176,10 +1178,21 @@ async function renderOfflineInProfile(box){
   const records = (Array.isArray(all) ? all : []).filter(r => r && r.movieKey && r.segCount != null);
   records.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
+  const totalBytes = records.reduce((s, r) => s + (r.totalBytes || 0), 0);
+
+  /* 【新增】离线页顶部的操作条：链接直下入口 + 全部清除
+     （链接直下走的是弹窗里的输入框，这里只负责把入口露出来） */
+  const barHtml = (n, bytes) => `<div class="pf-bar">
+    <span class="pf-bar-t">共 <b>${n}</b> 集 · <b>${bytes}</b> · 保存在本机</span>
+    <button class="mini-btn" style="flex:0 0 auto;width:auto;min-width:0;padding:8px 12px" onclick="openOfflineDialog()">🔗 链接下载</button>
+    <button class="mini-btn" style="flex:0 0 auto;width:auto;min-width:0;padding:8px 12px" onclick="clearAllOfflineFromProfile()">🗑 清空</button>
+  </div>`;
+
   if(!records.length){
-    box.innerHTML = (typeof profileEmpty === 'function')
-      ? profileEmpty('📥', '还没有离线内容', '播放影片时点击剧集旁的 ⬇ 图标即可缓存本集，缓存后可断网观看')
-      : '<div class="empty"><div class="big">📥</div><h3>还没有离线内容</h3><p>播放影片时点击剧集旁的 ⬇ 图标即可缓存本集</p></div>';
+    const emptyHtml = (typeof profileEmpty === 'function')
+      ? profileEmpty('📥', '还没有离线内容', '点右上角「🔗 链接下载」粘贴链接即可下载，播放影片时点剧集旁的 ⬇ 也能缓存本集')
+      : '<div class="empty"><div class="big">📥</div><h3>还没有离线内容</h3><p>点右上角「🔗 链接下载」粘贴链接即可下载</p></div>';
+    box.innerHTML = barHtml(0, '0 B') + emptyHtml;
     return;
   }
 
@@ -1189,12 +1202,7 @@ async function renderOfflineInProfile(box){
     groups.get(r.movieKey).items.push(r);
   });
 
-  const totalBytes = records.reduce((s, r) => s + (r.totalBytes || 0), 0);
-
-  let html = `<div class="pf-bar">
-    <span class="pf-bar-t">共 <b>${records.length}</b> 集 · <b>${fmtBytes(totalBytes)}</b> · 保存在本机</span>
-    <button class="mini-btn" style="flex:0 0 auto;width:auto;min-width:0;padding:8px 16px" onclick="clearAllOfflineFromProfile()">🗑 全部清除</button>
-  </div>`;
+  let html = barHtml(records.length, fmtBytes(totalBytes));
 
   groups.forEach((g) => {
     html += `<div class="date-sep"><span>${esc(g.name)}</span><em>${g.items.length} 集</em></div>`;
@@ -1204,7 +1212,7 @@ async function renderOfflineInProfile(box){
         <div class="his-poster">${r.pic ? `<img loading="lazy" src="${esc(r.pic)}" alt="" onerror="this.remove()">` : ''}</div>
         <div class="his-info">
           <div class="his-name">${esc(r.epName || ('第' + ((r.epIdx || 0) + 1) + '集'))}</div>
-          <div class="his-meta">${fmtBytes(r.totalBytes)} · ${r.segCount} 个分片</div>
+          <div class="his-meta">${fmtBytes(r.totalBytes)} · ${r.kind === 'file' ? '📥 整段视频' : r.segCount + ' 个分片'}</div>
           <div class="his-time">🕒 ${esc(fmtWhen(r.createdAt))}</div>
         </div>
         <div class="his-acts">

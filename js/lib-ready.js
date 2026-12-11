@@ -1,6 +1,8 @@
 window.__libReady = (function(){
   var SOURCES = {
     hls: [
+      // 先用自己的服务器：jsdelivr 在国内经常连不上，放本地就不必每次都赌一次超时
+      'js/vendor/hls.min.js?v=1.5.7',
       'https://cdn.jsdelivr.net/npm/hls.js@1.5.7/dist/hls.min.js',
       'https://unpkg.com/hls.js@1.5.7/dist/hls.min.js',
       'https://cdn.staticfile.org/hls.js/1.5.7/hls.min.js'

@@ -1,0 +1,86 @@
+/* =========================================================
+ *  澪鸢 · 站点公告弹窗样式
+ *  外壳沿用站里的 .clear-dialog 体系，这里只补公告专属细节：
+ *  顶部品牌渐变条、标签、正文排版、移动端适配
+ *  想改公告内容请动根目录的 announcement.js，不是这里
+ * =======================================================*/
+
+/* 层级压在其它弹窗（400/401）之上，设置面板、登录框开着时也能盖住 */
+.ann-mask{z-index:460;background:rgba(0,0,0,.78)}
+.ann-dialog{z-index:461;width:min(560px,94vw);max-height:86vh}
+
+/* 顶部品牌渐变条 */
+.ann-dialog::before{
+  content:"";position:absolute;top:0;left:0;right:0;height:3px;
+  background:linear-gradient(90deg,var(--brand),var(--brand2));
+  opacity:.95;
+}
+
+/* ---------- 头部 ---------- */
+.ann-head{align-items:flex-start;padding-top:20px}
+.ann-head-txt{flex:1;min-width:0}
+.ann-badge{
+  display:inline-flex;align-items:center;gap:6px;
+  padding:3px 10px;margin-bottom:9px;border-radius:999px;
+  font-size:10.5px;font-weight:700;letter-spacing:.4px;
+  color:var(--brand);background:rgba(0,210,106,.12);
+  border:1px solid rgba(0,210,106,.32);
+}
+.ann-badge::before{
+  content:"";width:5px;height:5px;border-radius:50%;
+  background:var(--brand);box-shadow:0 0 8px var(--brand);
+}
+.ann-head h2{font-size:18px;line-height:1.45;letter-spacing:.2px}
+.ann-head .sub{margin-top:6px;font-size:12px;line-height:1.65;color:var(--muted)}
+.ann-head-side{display:flex;align-items:center;gap:9px;flex-shrink:0;padding-left:10px}
+.ann-date{font-size:11px;color:var(--muted);white-space:nowrap}
+
+/* ---------- 正文 ---------- */
+.ann-body{font-size:13.5px;line-height:1.8;color:#c9d3e2}
+.ann-body > *:first-child{margin-top:0}
+.ann-h{
+  display:flex;align-items:center;gap:7px;
+  margin:18px 0 8px;font-size:13.5px;font-weight:700;color:#fff;
+}
+.ann-h::before{
+  content:"";width:3px;height:13px;border-radius:2px;flex-shrink:0;
+  background:linear-gradient(180deg,var(--brand),var(--brand2));
+}
+.ann-p{margin:0 0 10px}
+.ann-p:last-child{margin-bottom:0}
+.ann-ul{list-style:none;margin:0 0 10px;padding:0;display:flex;flex-direction:column;gap:7px}
+.ann-ul li{position:relative;padding-left:15px}
+.ann-ul li::before{
+  content:"";position:absolute;left:2px;top:.75em;
+  width:5px;height:5px;border-radius:50%;background:var(--brand);opacity:.85;
+}
+.ann-body strong{color:#fff;font-weight:600}
+.ann-body a{
+  color:var(--brand);text-decoration:none;word-break:break-all;
+  border-bottom:1px dashed rgba(0,210,106,.45);
+}
+.ann-body a:hover{border-bottom-style:solid}
+
+/* ---------- 底部 ---------- */
+.ann-foot{padding-top:13px}
+.ann-tip{font-size:11px;line-height:1.65;color:var(--muted);margin-bottom:11px}
+.ann-tip b{color:#c8d2e2;font-weight:600}
+
+/* 弹窗打开时锁住背景滚动 */
+body.ann-lock{overflow:hidden}
+
+/* 键盘 / 自动聚焦时的焦点圈：默认那圈白边太扎眼，换成品牌色 */
+.ann-dialog :focus{outline:none}
+.ann-dialog :focus-visible{outline:2px solid rgba(0,210,106,.55);outline-offset:2px}
+
+/* 手机窄屏 */
+@media (max-width:720px){
+  .ann-dialog{width:94vw;max-height:84vh}
+  .ann-head{padding:16px 14px 12px}
+  .ann-head h2{font-size:16px}
+  .ann-head .sub{font-size:11.5px}
+  .ann-date{display:none !important}      /* 手机上和标题挤，日期直接不显示 */
+  .ann-body{font-size:13px;line-height:1.75}
+  .ann-foot{padding:12px 14px 14px}
+  .ann-tip{font-size:10.5px}
+}

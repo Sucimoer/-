@@ -82,6 +82,48 @@
 .off-acts button.danger:hover{ background:rgba(255,107,107,.15);border-color:rgba(255,107,107,.4);color:#ff9a9a; }
 .off-empty{ padding:40px 20px;text-align:center;color:var(--muted);font-size:13px;line-height:1.8; }
 
+/* ---------- 链接直下（yt-dlp） ---------- */
+.dl-bar{
+  padding:12px 20px;border-bottom:1px solid var(--line);flex-shrink:0;
+  background:rgba(0,210,106,.05);
+}
+.dl-row{ display:flex;gap:8px;align-items:center; }
+.dl-input{
+  flex:1;min-width:0;padding:10px 12px;border-radius:10px;outline:none;
+  background:rgba(0,0,0,.45);border:1px solid var(--line);
+  color:#fff;font-size:13px;font-family:inherit;
+}
+.dl-input:focus{ border-color:rgba(0,210,106,.55);box-shadow:0 0 0 3px rgba(0,210,106,.1); }
+.dl-input:disabled{ opacity:.55;cursor:not-allowed; }
+.dl-select{
+  padding:10px 8px;border-radius:10px;outline:none;cursor:pointer;
+  background:rgba(0,0,0,.45);border:1px solid var(--line);
+  color:#c8d2e2;font-size:12.5px;font-family:inherit;
+}
+.dl-go{
+  padding:10px 18px;border:0;border-radius:10px;cursor:pointer;white-space:nowrap;
+  font-size:13px;font-weight:700;font-family:inherit;
+  background:linear-gradient(135deg,var(--brand),var(--brand2));color:#04140b;
+}
+.dl-play{
+  padding:10px 16px;border-radius:10px;cursor:pointer;white-space:nowrap;
+  font-size:13px;font-weight:700;font-family:inherit;
+  background:rgba(0,210,106,.12);border:1px solid rgba(0,210,106,.45);color:var(--brand);
+}
+.dl-play:hover{ background:rgba(0,210,106,.22); }
+.dl-play:disabled{ opacity:.45;cursor:not-allowed; }
+.dl-go:hover{ filter:brightness(1.08); }
+.dl-go:disabled{ opacity:.45;cursor:not-allowed;filter:none; }
+.dl-tip{ margin-top:8px;font-size:11.5px;line-height:1.6;color:var(--muted); }
+.dl-tip.ok{ color:rgba(0,210,106,.9); }
+.dl-tip.warn{ color:#ffb454; }
+.dl-tip.bad{ color:#ff8b8b; }
+@media (max-width:720px){
+  .dl-row{ flex-wrap:wrap; }
+  .dl-input{ flex:1 1 100%; }
+  .dl-select,.dl-go,.dl-play{ flex:1 1 auto; }
+}
+
 /* ---------- 缓存进度提示 ---------- */
 #cacheToast{
   position:fixed;left:50%;bottom:80px;transform:translateX(-50%);

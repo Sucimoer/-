@@ -87,6 +87,7 @@ html.dark {
   z-index: 9991;
   width: min(380px, calc(100vw - 32px));
   max-height: min(640px, calc(100vh - 140px));
+  max-height: min(640px, calc(100dvh - 140px));
   display: none;
   flex-direction: column;
   background: var(--ai-glass);
@@ -492,6 +493,7 @@ html.dark .ai-field {
     bottom: 80px;
     width: auto;
     max-height: calc(100vh - 120px);
+    max-height: calc(100dvh - 120px);
     border-radius: 20px;
   }
   .ai-msgs {
