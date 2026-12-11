@@ -18,7 +18,7 @@
 <link rel="dns-prefetch" href="https://cdn.staticfile.org">
 
 <!-- 引入 CSS 样式 -->
-<link rel="stylesheet" href="css/style.css?v=20261211a">
+<link rel="stylesheet" href="css/style.css?v=20261211b">
 <link rel="stylesheet" href="css/ai.css?v=20261211a">
 <link rel="stylesheet" href="css/enhanced.css?v=20261211a">
 <link rel="stylesheet" href="css/announcement.css?v=20261211a">
@@ -41,7 +41,6 @@
     <img class="mark" src="picture/kuangsan.webp" alt="logo">
     <span>澪鸢</span>
   </div>
-  <button class="live-entry" id="liveEntry" onclick="openLive()" title="直播频道">📺 直播</button>
   <div class="search-wrap">
     <div class="searchbar">
       <input id="kw" type="text" placeholder="搜索影片、演员、导演…" autocomplete="off">
@@ -167,37 +166,6 @@
       <button class="pf-tab" data-tab="offline" onclick="switchProfileTab('offline')">📥 离线缓存</button>
     </div>
     <div id="pfBody"></div>
-  </div>
-
-  <div id="view-live" class="view">
-    <div class="detail-actions">
-      <button class="back-btn" onclick="liveBack()">← 返回首页</button>
-      <span class="live-title">📺 电视直播</span>
-    </div>
-
-    <div class="live-player-wrap">
-      <video id="liveVideo" playsinline preload="auto" webkit-playsinline x5-playsinline x5-video-player-type="h5"></video>
-      <div class="v-loading" id="liveLoading"><div class="spinner"></div></div>
-      <div class="live-player-empty" id="liveEmpty">
-        <div class="big">📺</div>
-        <h3>选择下方频道开始观看</h3>
-        <p>央视频道、卫视、电影、少儿、纪录、体育等一网打尽，多线路自动切换备用源。</p>
-      </div>
-      <div class="live-player-meta" id="livePlayerMeta" style="display:none">
-        <span class="live-pm-name" id="livePmName">—</span>
-        <span class="live-pm-line" id="livePmLine"></span>
-        <span class="live-pm-status" id="livePmStatus"></span>
-      </div>
-    </div>
-
-    <div class="live-line-bar" id="liveLineBar" style="display:none"></div>
-
-    <div class="live-search">
-      <input id="liveKw" type="text" placeholder="搜索频道，如 CCTV、湖南卫视…" autocomplete="off" oninput="renderLiveChannels()">
-    </div>
-
-    <div class="live-tabs" id="liveTabs"></div>
-    <div class="live-grid" id="liveGrid"></div>
   </div>
 </main>
 
@@ -761,11 +729,10 @@
 <!-- 站点公告内容（改公告只改这个文件） -->
 <script src="announcement.js?v=1"></script>
 <!-- 引入 JS 逻辑（core.js 已按功能拆分，顺序不能调换） -->
-<script src="js/live-data.js?v=1"></script>
 <script src="js/core/core.js?v=1"></script>
 <script src="js/core/account.js?v=20261211b"></script>
 <script src="js/core/ui.js?v=1"></script>
-<script src="js/core/player.js?v=20261211b"></script>
+<script src="js/core/player.js?v=20261211c"></script>
 <script src="js/core/search.js?v=20261211c"></script>
 <script src="js/core/profile.js?v=20261211b"></script>
 <script src="js/ai.js?v=1"></script>

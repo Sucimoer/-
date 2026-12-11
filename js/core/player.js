@@ -1,4 +1,4 @@
-/* 澪鸢 · 播放器与直播：全屏、控制条、进度、手势外按键、直播频道 */
+/* 澪鸢 · 播放器：全屏、控制条、进度、手势外按键 */
 function clearOutro(){
   if(state.outroTimer){ clearInterval(state.outroTimer); state.outroTimer = null; }
   state.outroRunning = false;
@@ -454,177 +454,8 @@ function showView(id, pushHistory = true){
   }
 }
 function goHome(){
-  stopVideo(); stopLive(); state.current=null; state.lines=[]; state.lineIdx=0; state.epIdx=0;
+  stopVideo(); state.current=null; state.lines=[]; state.lineIdx=0; state.epIdx=0;
   $('#kw').value=''; hideSearchDrop(); showView('view-home');
-  const le = $('#liveEntry'); if(le) le.classList.remove('active');
-}
-
-/* ==================== 直播板块 ==================== */
-/* 线路自动切换的上限：同一频道最多自动换 2 次，避免几条线路互相「踢皮球」无限循环 */
-const LIVE_MAX_SWITCH = 2;
-const liveState = {
-  groupIdx: 0, channel: null, lineIdx: 0, hls: null, retried: '', viaProxy: false, probeTimer: null,
-  currentUrl: '',    // 当前真正在播的地址（用于错误回调，不再依赖闭包里的旧地址）
-  switches: 0,       // 本次播放已经自动换过几次线路
-  gaveUp: false      // 自动切换次数用尽，停下来等用户手动选择
-};
-function resetLiveAttempts(){
-  liveState.retried = '';
-  liveState.switches = 0;
-  liveState.gaveUp = false;
-}
-
-function liveGroups(){ return window.LIVE_GROUPS || []; }
-
-function openLive(){
-  stopVideo();
-  showView('view-live');
-  const le = $('#liveEntry'); if(le) le.classList.add('active');
-  renderLiveTabs();
-  renderLiveChannels();
-}
-function liveBack(){
-  stopLive();
-  const le = $('#liveEntry'); if(le) le.classList.remove('active');
-  if(state.results.length) showView('view-results'); else goHome();
-}
-
-function renderLiveTabs(){
-  const box = $('#liveTabs'); if(!box) return;
-  const groups = liveGroups();
-  box.innerHTML = groups.map((g, i) =>
-    `<button class="lt-tab${i === liveState.groupIdx ? ' on' : ''}" onclick="switchLiveGroup(${i})">${esc(g.name)}<span style="opacity:.6"> ${g.channels.length}</span></button>`
-  ).join('');
-}
-function switchLiveGroup(i){
-  liveState.groupIdx = i;
-  renderLiveTabs();
-  renderLiveChannels();
-}
-
-function filterLiveChannels(){
-  const groups = liveGroups();
-  const g = groups[liveState.groupIdx]; if(!g) return [];
-  const kw = ($('#liveKw').value || '').trim().toLowerCase();
-  if(!kw) return g.channels;
-  return g.channels.filter(c => c.name.toLowerCase().includes(kw));
-}
-
-function renderLiveChannels(){
-  const grid = $('#liveGrid'); if(!grid) return;
-  const list = filterLiveChannels();
-  if(!list.length){
-    grid.innerHTML = `<div class="live-empty">没有找到匹配的频道，换个关键词试试</div>`;
-    return;
-  }
-  const icons = ['📺','📻','🎬','🎤','⚽','🧒','🌍','🎭','🎙️','📰'];
-  grid.innerHTML = list.map((c, i) => {
-    const on = liveState.channel && liveState.channel.name === c.name;
-    const icon = icons[(c.name.charCodeAt(0) || 0) % icons.length];
-    const sub = c.urls.length > 1 ? `${c.urls.length} 条线路` : '在线直播';
-    return `<div class="live-item${on ? ' on' : ''}" onclick="playLiveChannel(${liveState.groupIdx}, ${i})">
-      <div class="li-ic">${icon}</div>
-      <div class="li-info">
-        <div class="li-name">${esc(c.name)}</div>
-        <div class="li-sub">${sub}</div>
-      </div>
-    </div>`;
-  }).join('');
-}
-
-function playLiveChannel(groupIdx, chIdx){
-  const g = liveGroups()[groupIdx]; if(!g) return;
-  const ch = g.channels[chIdx]; if(!ch || !ch.urls || !ch.urls.length) return;
-  liveState.groupIdx = groupIdx;
-  liveState.channel = ch;
-  liveState.lineIdx = 0;
-  resetLiveAttempts();
-  renderLiveChannels();
-  playLiveUrl(ch.urls[0], 0);
-}
-
-function playLiveUrl(url, lineIdx){
-  const video = $('#liveVideo');
-  const loading = $('#liveLoading');
-  const empty = $('#liveEmpty');
-  const meta = $('#livePlayerMeta');
-  const lineBar = $('#liveLineBar');
-  if(!video) return;
-
-  if(!video.__liveBound){
-    video.__liveBound = true;
-    video.addEventListener('click', () => { video.paused ? video.play().catch(()=>{}) : video.pause(); });
-    video.addEventListener('waiting', () => { loading && loading.classList.add('show'); setLiveStatus('缓冲中…'); });
-    video.addEventListener('playing', () => { loading && loading.classList.remove('show'); setLiveStatus('播放中'); });
-    video.addEventListener('stalled', () => setLiveStatus('网络波动，正在重连…'));
-    // 注意：这个监听只绑一次，所以必须读 liveState 里的「当前地址」，
-    // 不能捕获 playLiveUrl 当时的 url/lineIdx，否则换线后还在拿旧地址重试
-    video.addEventListener('error', () => {
-      const curUrl = liveState.currentUrl || '';
-      if(!curUrl || liveState.gaveUp) return;
-      if(liveState.retried !== curUrl){
-        liveState.retried = curUrl;
-        if(!liveState.viaProxy && /^https?:/i.test(curUrl)){ useProxyForLive(curUrl, liveState.lineIdx); return; }
-        if(autoSwitchLiveLine()) return;
-      }
-      toast('该线路加载失败，可尝试切换其他线路');
-    });
-  }
-
-  // 清理上一路 HLS
-  if(liveState.hls){ try{ liveState.hls.destroy(); }catch(e){} liveState.hls = null; }
-  if(liveState.probeTimer){ clearTimeout(liveState.probeTimer); liveState.probeTimer = null; }
-  video.onerror = null;
-
-  const isM3u8 = /\.m3u8(\?|#|$)/i.test(url);
-  liveState.viaProxy = false;
-  liveState.currentUrl = url;     // 记下真正在播的地址，供换线/错误回调使用
-
-  empty.style.display = 'none';
-  meta.style.display = 'flex';
-  loading.classList.add('show');
-  setLiveStatus('连接中…');
-  $('#livePmName').textContent = liveState.channel ? liveState.channel.name : '—';
-  updateLiveLineBar(lineBar, lineIdx);
-
-  // 直连优先：先探测清单是否允许跨域读取；被拦/失败再转本地代理兜底
-  if(isM3u8 && window.Hls && Hls.isSupported()){
-    probeLiveDirect(url, lineIdx, (ok) => {
-      if(ok){ attachLiveHls(url, false); }
-      else { useProxyForLive(url, lineIdx); }
-    });
-  } else if(isM3u8 && video.canPlayType('application/vnd.apple.mpegurl')){
-    video.src = url; video.play().catch(() => {});
-  } else {
-    video.src = url; video.play().catch(() => {});
-  }
-}
-
-// 探测直连能否读取 m3u8 清单（CORS / 状态码）
-function probeLiveDirect(url, lineIdx, cb){
-  let done = false;
-  const finish = (ok) => { if(done) return; done = true; if(liveState.probeTimer){ clearTimeout(liveState.probeTimer); liveState.probeTimer = null; } cb(ok); };
-  liveState.probeTimer = setTimeout(() => finish(false), 6000);
-  fetch(url, { method: 'GET', mode: 'cors', credentials: 'omit', cache: 'no-store' })
-    .then(r => finish(r.ok))
-    .catch(() => finish(false));
-}
-
-function useProxyForLive(url, lineIdx){
-  // file:// 下没有本地代理，无法兜底，直接提示
-  const o = location.origin;
-  if(!o || o === 'null' || !/^https?:/i.test(o)){
-    toast('请用 node server.js 启动后通过 localhost 访问，否则跨域无法播放');
-    return;
-  }
-  liveState.viaProxy = true;
-  const proxyed = proxyUrl(url);
-  if(window.Hls && Hls.isSupported()){
-    attachLiveHls(proxyed, true, url);
-  } else {
-    const video = $('#liveVideo');
-    video.src = proxyed; video.play().catch(() => {});
-  }
 }
 
 // 代理加载器：把清单 / 分片 / 解密密钥统一经同源 /proxy 转发，规避线上 CORS
@@ -648,112 +479,6 @@ ProxyLoader.prototype.load = function(context, config, callbacks){
 ProxyLoader.prototype.abort = function(){};
 ProxyLoader.prototype.destroy = function(){};
 
-function attachLiveHls(src, viaProxy, rawUrl){
-  const video = $('#liveVideo');
-  const loading = $('#liveLoading');
-  const hlsConfig = {
-    // 直播场景：小缓冲、低延迟、积极重连
-    liveSyncDurationCount: 3,
-    liveMaxLatencyDurationCount: 8,
-    liveBufferLatencyChasing: true,
-    liveBufferLatencyMaxLatency: 12,
-    liveBufferLatencyMinRemain: 2,
-    maxBufferLength: 20,
-    maxMaxBufferLength: 60,
-    backBufferLength: 15,
-    manifestLoadingTimeOut: 10000,
-    manifestLoadingMaxRetry: 4,
-    manifestLoadingRetryDelay: 600,
-    levelLoadingTimeOut: 10000,
-    levelLoadingMaxRetry: 4,
-    levelLoadingRetryDelay: 600,
-    fragLoadingTimeOut: 15000,
-    fragLoadingMaxRetry: 5,
-    fragLoadingRetryDelay: 500,
-    startLevel: -1,
-    capLevelToPlayerSize: true,
-    abrEwmaDefaultEstimate: 600000,
-    enableWorker: true,
-    lowLatencyMode: false
-  };
-  // 走代理时，清单/分片/密钥全部经同源代理，避免分片直连被跨域拦截
-  if(viaProxy){ hlsConfig.pLoader = ProxyLoader; hlsConfig.fLoader = ProxyLoader; hlsConfig.keyLoader = ProxyLoader; }
-  const hls = new Hls(hlsConfig);
-  liveState.hls = hls;
-  hls.loadSource(src);
-  hls.attachMedia(video);
-  hls.on(Hls.Events.MANIFEST_PARSED, () => {
-    loading && loading.classList.remove('show');
-    video.play().catch(() => {});
-  });
-  hls.on(Hls.Events.ERROR, (e, data) => {
-    if(!data.fatal) return;
-    if(liveState.gaveUp) return;     // 已经自动换过上限，别再重试/弹提示
-    loading && loading.classList.remove('show');
-    const target = rawUrl || src;
-    // 直连失败且还没走过代理 → 先转代理重试一次
-    if(!viaProxy && /^https?:/i.test(target)){
-      if(liveState.retried !== target){ liveState.retried = target; useProxyForLive(target, liveState.lineIdx); return; }
-    }
-    if(liveState.retried !== target){
-      liveState.retried = target;
-      if(autoSwitchLiveLine()) return;
-    }
-    toast('该线路加载失败，可尝试切换其他线路');
-  });
-}
-
-function setLiveStatus(txt){
-  const el = $('#livePmStatus');
-  if(el) el.textContent = txt || '';
-}
-
-function updateLiveLineBar(lineBar, lineIdx){
-  if(!lineBar) return;
-  const urls = liveState.channel ? liveState.channel.urls : [];
-  if(urls.length > 1){
-    lineBar.style.display = 'flex';
-    lineBar.innerHTML = urls.map((u, i) =>
-      `<button class="ll-line${i === lineIdx ? ' on' : ''}" onclick="switchLiveLine(${i})">线路 ${i + 1}</button>`
-    ).join('');
-  } else { lineBar.style.display = 'none'; lineBar.innerHTML = ''; }
-}
-
-function switchLiveLine(i, auto){
-  const ch = liveState.channel; if(!ch || !ch.urls[i]) return;
-  liveState.lineIdx = i;
-  if(!auto) resetLiveAttempts();   // 用户手动点线路 → 重新给满自动切换次数
-  else liveState.retried = '';     // 自动换线只重置「这一路是否已试过代理」
-  playLiveUrl(ch.urls[i], i);
-}
-
-function autoSwitchLiveLine(){
-  const ch = liveState.channel;
-  if(!ch || !ch.urls || ch.urls.length < 2) return false;
-  if(liveState.switches >= LIVE_MAX_SWITCH){
-    liveState.gaveUp = true;
-    toast('多条线路都连不上，已停止自动切换，请稍后重试或换个频道');
-    return false;
-  }
-  liveState.switches++;
-  const next = (liveState.lineIdx + 1) % ch.urls.length;
-  toast(`线路 ${liveState.lineIdx + 1} 连不上，正在切换到线路 ${next + 1}…`);
-  switchLiveLine(next, true);
-  return true;
-}
-
-function stopLive(){
-  const video = $('#liveVideo');
-  if(liveState.hls){ try{ liveState.hls.destroy(); }catch(e){} liveState.hls = null; }
-  if(liveState.probeTimer){ clearTimeout(liveState.probeTimer); liveState.probeTimer = null; }
-  if(video){ try{ video.pause(); }catch(e){} video.removeAttribute('src'); try{ video.load(); }catch(e){} }
-  const empty = $('#liveEmpty'); if(empty) empty.style.display = 'flex';
-  const meta = $('#livePlayerMeta'); if(meta) meta.style.display = 'none';
-  const lineBar = $('#liveLineBar'); if(lineBar){ lineBar.style.display = 'none'; lineBar.innerHTML = ''; }
-  liveState.channel = null; liveState.lineIdx = 0; liveState.viaProxy = false;
-  liveState.currentUrl = '';
-  resetLiveAttempts();
-}
 function goBack(){
   if (history.length > 1) {
     history.back();
@@ -770,12 +495,9 @@ window.addEventListener('popstate', function(e){
   if (detailActive && viewId !== 'view-detail') {
     stopVideo();
   }
-  if (viewId !== 'view-live') { stopLive(); }
 
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === viewId));
   window.scrollTo({ top:0, behavior:'smooth' });
-
-  const le = $('#liveEntry'); if(le) le.classList.toggle('active', viewId === 'view-live');
 
   if (viewId === 'view-detail') {
     if (state.current) {
@@ -942,4 +664,4 @@ let currentSearchController = null;
 
 /* =========================================================
  *  ★ 搜索结果规范化 / 相关性排序（新功能：排序·筛选）
- * =======================================================*/
+ * =======================================================*/

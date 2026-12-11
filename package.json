@@ -7,8 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "build": "node build.js",
-    "postinstall": "node build.js",
-    "test": "node js/_smoke_test.js"
+    "postinstall": "node build.js"
   },
   "engines": {
     "node": ">=18"

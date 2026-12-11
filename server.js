@@ -363,7 +363,7 @@ function clientIp(req) {
   return (req.socket && req.socket.remoteAddress) || 'unknown';
 }
 
-// 视频相关路径：带扩展名的，以及部分直播源用 /.../m3u8 收尾的写法
+// 视频相关路径：带扩展名的，以及部分源用 /.../m3u8 收尾的写法
 const MEDIA_PATH = /\.(m3u8|ts|m4s|mp4|m4v|mov|flv|mkv|webm|mp3|m4a|aac|key|vtt|jpg)$|^\/?.*\/m3u8$/i;
 
 /* =========================================================
@@ -487,7 +487,7 @@ async function handleProxy(req, res, u) {
       const buf = Buffer.from(rewritten, 'utf8');
       out['content-type'] = 'application/vnd.apple.mpegurl; charset=utf-8';
       out['content-length'] = buf.length;                       // 覆盖上游原值
-      out['cache-control'] = 'no-cache, no-store, must-revalidate'; // 直播清单滚动更新
+      out['cache-control'] = 'no-cache, no-store, must-revalidate'; // m3u8 清单滚动更新，不能缓存
       res.writeHead(upstream.status, out);
       return res.end(req.method === 'HEAD' ? undefined : buf);
     }

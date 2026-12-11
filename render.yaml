@@ -1,6 +1,6 @@
 # Render 部署配置（Blueprint 方式可选；在 Render 面板手动新建 Web Service 也可）
 # 仓库推送到 GitHub 后，Render 连接该仓库：
-#   Build Command:  node build.js      （生成 .br/.gz 预压缩包，无第三方依赖）
+#   Build Command:  bash render-build.sh   （生成预压缩包 + 下载 yt-dlp 到 ./bin）
 #   Start Command:  node server.js
 #   Health Check:   /healthz
 #   语言: Node 22（Node 18 已于 2025-04 EOL，不要再用）
@@ -9,7 +9,9 @@ services:
     name: lingyuan
     runtime: node
     plan: free
-    buildCommand: node build.js
+    # 关键：build.js 只生成 .br/.gz；yt-dlp 由 render-build.sh 一并装好，
+    # 否则线上的「链接下载 / 在线点播」会提示服务器没装引擎
+    buildCommand: bash render-build.sh
     startCommand: node server.js
     healthCheckPath: /healthz
     autoDeploy: true
@@ -25,8 +27,8 @@ services:
       - key: PROXY_EXTRA_ALLOW
         value: ""
       # ---- 链接直下（yt-dlp）----
-      # 线上没装 yt-dlp 时，前端会自动禁用输入框（不会报错），
-      # 想在线用就把 yt-dlp 一起打包进仓库，并把下面这行指向它的路径
+      # render-build.sh 会把引擎下到 ./bin，server.js 自动能认到，一般不用配下面这行。
+      # 如果你自己放到别处，再取消注释指定路径：
       # - key: YTDLP_PATH
       #   value: /opt/render/project/src/bin/yt-dlp
       # 公开服务建议设一个口令，否则谁都能拿你的服务器当下载机
