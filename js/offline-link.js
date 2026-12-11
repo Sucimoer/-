@@ -72,6 +72,8 @@ async function dlHealthCheck(){
       dlTipSet('正在检测下载引擎…', '');
       setTimeout(dlHealthCheck, 2000);
       return;
+    }else if(String(j.buildStatus || '') === 'YTDLP_MISSING'){
+      dlTipSet('服务器构建时没下载到 yt-dlp（去看部署平台的构建日志），链接下载/点播暂不可用', 'bad');
     }else{
       dlTipSet('服务器上没装 yt-dlp，链接直下不可用：请在本机用 node server.js 启动，或给服务器装 yt-dlp', 'bad');
     }
@@ -429,9 +431,19 @@ async function playOnlineEntry(j){
     video.src = j.playUrl;
     video.load();
     video.addEventListener('playing', hide, { once: true });
-    video.addEventListener('error', function(){
+    video.addEventListener('error', async function(){
       hide();
-      toast('在线播放失败，建议改用「下载」');
+      // 服务端取流失败时会回一段文字（比如「取流失败：HTTP 403」），
+      // 这里读出来显示，比干巴巴一句「播放失败」有用
+      let msg = '';
+      try{
+        const r = await fetch(j.playUrl, { headers: { Range: 'bytes=0-2048' }, cache: 'no-store' });
+        const ct = (r.headers.get('content-type') || '').toLowerCase();
+        if(ct.indexOf('video/') !== 0){
+          msg = (await r.text()).replace(/\s+/g, ' ').slice(0, 120);
+        }
+      }catch(e){}
+      toast(msg ? ('在线播放失败：' + msg) : '在线播放失败，会员视频建议改用「下载」');
     }, { once: true });
     video.play().catch(() => {});
   }
