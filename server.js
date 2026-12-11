@@ -595,8 +595,18 @@ async function dlDetect() {
   const exe = isWin ? 'yt-dlp.exe' : 'yt-dlp';
   const cands = [];
   if (process.env.YTDLP_PATH) cands.push(process.env.YTDLP_PATH);
+  // engine/ 是构建脚本的安装目录（不在 .gitignore 里，打包不会被跳过）
+  cands.push(path.join(ROOT, 'engine', exe));
   cands.push(path.join(ROOT, 'bin', exe));
   cands.push(path.join(ROOT, 'yt-dlp', exe));
+
+  // 部署平台打包上传时会丢掉可执行位：文件在、但 spawn 直接 EACCES，
+  // 表现就是「构建日志里明明装好了，运行时却说没找到」。先补 chmod 再探测。
+  if (!isWin) {
+    [path.join(ROOT, 'engine', exe), path.join(ROOT, 'bin', exe), path.join(ROOT, 'yt-dlp', exe)].forEach(function (p) {
+      try { if (fs.existsSync(p)) fs.chmodSync(p, 0o755); } catch (e) {}
+    });
+  }
   if (isWin) {
     cands.push('F:\\yt-dlp\\.venv\\Scripts\\yt-dlp.exe');   // README 里记录的默认安装位置
     cands.push('F:\\yt-dlp\\yt-dlp.cmd');
@@ -609,6 +619,15 @@ async function dlDetect() {
     if (/\d+\.\d+/.test(out)) {
       DL.engine = cands[i];
       DL.version = (out.trim().split(/\s+/).pop() || '').slice(0, 20);
+    } else if (i < 3) {
+      // 项目内路径探测失败时把原因写清楚，免得又出现「构建装好了、运行说没有」
+      try {
+        if (fs.existsSync(cands[i])) {
+          const st = fs.statSync(cands[i]);
+          console.warn('[dl] 找到 ' + cands[i] + ' 但跑不起来（' +
+            (st.size / 1024 / 1024).toFixed(1) + 'MB，权限 ' + (st.mode & 0o777).toString(8) + '）');
+        }
+      } catch (e) {}
     }
   }
 
@@ -1177,6 +1196,57 @@ async function dlProbeStream(url, headers) {
   }
 }
 
+/* 没装引擎时的自动补装：只在 Linux（部署环境）上跑，下载官方独立版
+   Linux 版 yt-dlp_linux 是 ELF 可执行文件，不需要 python；
+   发布页里不带后缀的 yt-dlp 是 python 脚本，Node 镜像里跑不起来。 */
+let dlInstalling = false;
+function dlAutoInstall() {
+  if (dlInstalling || DL.engine || DL.detecting) return;
+  if (process.platform === 'win32') return;                       // 本机有自己的引擎，不折腾
+  if (String(process.env.DL_AUTO_INSTALL || '1') === '0') return; // 想关掉就设 DL_AUTO_INSTALL=0
+  dlInstalling = true;
+  console.log('[dl] 没找到 yt-dlp，开始自动下载 Linux 独立版（约 40MB）…');
+  (async function () {
+    const dir = path.join(ROOT, 'engine');
+    let dest = path.join(dir, 'yt-dlp');
+    const urls = [
+      'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux',
+      'https://ghproxy.net/https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux'
+    ];
+    for (let i = 0; i < urls.length && !DL.engine; i++) {
+      try {
+        const r = await fetch(urls[i], { redirect: 'follow', signal: AbortSignal.timeout(240000) });
+        if (!r.ok) { console.warn('[dl] 下载失败 HTTP ' + r.status); continue; }
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (buf.length < 2 * 1024 * 1024 || buf[0] !== 0x7f || buf[1] !== 0x45) {
+          console.warn('[dl] 下到的不是 ELF 可执行文件（' + buf.length + ' 字节），换源');
+          continue;
+        }
+        try {
+          fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(dest, buf, { mode: 0o755 });
+        } catch (e) {
+          dest = path.join(require('os').tmpdir(), 'yt-dlp');   // 目录不可写就退到临时目录
+          fs.writeFileSync(dest, buf, { mode: 0o755 });
+        }
+        const out = await dlProbe(dest, ['--version']);
+        if (/\d+\.\d+/.test(out)) {
+          DL.engine = dest;
+          DL.version = (out.trim().split(/\s+/).pop() || '').slice(0, 20);
+          console.log('[dl] 自动安装成功: yt-dlp v' + DL.version);
+          try { fs.writeFileSync(path.join(dir, '.ytdlp-status'), 'YTDLP_RUNTIME_OK'); } catch (e) {}
+        } else {
+          console.warn('[dl] 下载完成但跑不起来，换源');
+        }
+      } catch (e) {
+        console.warn('[dl] 自动安装出错: ' + e.message);
+      }
+    }
+    if (!DL.engine) console.warn('[dl] 自动安装失败，链接下载/在线点播仍不可用');
+    dlInstalling = false;
+  })();
+}
+
 async function dlResolvePlay(req, res, u) {
   if (!DL.engine) return sendJson(res, 503, { error: '服务器上没装 yt-dlp，在线点播不可用' });
 
@@ -1375,13 +1445,19 @@ function handleDownloadApi(req, res, u) {
   }
 
   if (sub === 'health') {
+    // 没引擎但也没在装：说明是刚开始或上次失败，顺手再试一次自动补装
+    if (!DL.engine && !DL.detecting && !dlInstalling) dlAutoInstall();
     // 构建脚本会在 bin/.ytdlp-status 里留一句话（装成功 / 没装成功），
     // 出问题时前端能把「构建阶段没下载到」和「服务器没装」区分开
     let buildStatus = '';
-    try { buildStatus = fs.readFileSync(path.join(ROOT, 'bin', '.ytdlp-status'), 'utf8').trim().slice(0, 40); } catch (e) {}
+    ['engine', 'bin'].forEach(function (d) {
+      if (buildStatus) return;
+      try { buildStatus = fs.readFileSync(path.join(ROOT, d, '.ytdlp-status'), 'utf8').trim().slice(0, 40); } catch (e) {}
+    });
     return sendJson(res, 200, {
       ok: !!DL.engine,
       detecting: DL.detecting,
+      installing: dlInstalling,
       version: DL.version,
       engine: DL.engine ? path.basename(DL.engine) : '',
       ffmpeg: DL.ffmpeg,
@@ -1494,6 +1570,11 @@ server.listen(PORT, function () {
   console.log('代理模式: ' + PROXY_MODE + '，白名单域名数: ' + ALLOW.length);
   console.log('压缩: 运行 node build.js 生成 .br/.gz 后，首屏体积约减少 70%');
   dlDetect().catch(function (e) { console.warn('[dl] 引擎检测失败: ' + e.message); });
+  // 部署平台上的保底手段：构建阶段没装成功时，这里自己下一次（约 40MB）。
+  // 下到 bin/ 里就能被 dlDetect 认到；容器重启后会重下一次，属于可接受的代价。
+  setTimeout(function () {
+    if (!DL.engine && !DL.detecting) dlAutoInstall();
+  }, 3000);
   dlCleanup();
   console.log('链接直下: 正在检测 yt-dlp…');
 });
