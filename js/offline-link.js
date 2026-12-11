@@ -72,6 +72,11 @@ async function dlHealthCheck(){
       dlTipSet('正在检测下载引擎…', '');
       setTimeout(dlHealthCheck, 2000);
       return;
+    }else if(j.installing){
+      // 服务器在自动补装引擎（约 40MB），等它装完再问
+      dlTipSet('服务器正在自动安装下载引擎（首次约 40MB，稍等再试）…', '');
+      setTimeout(dlHealthCheck, 4000);
+      return;
     }else if(String(j.buildStatus || '') === 'YTDLP_MISSING'){
       dlTipSet('服务器构建时没下载到 yt-dlp（去看部署平台的构建日志），链接下载/点播暂不可用', 'bad');
     }else{
