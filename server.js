@@ -1,6 +1,15 @@
 // 澪鸢 本地静态服务 + 同源 CORS 代理（Node.js，无需管理员权限）
 //
-// 本版（2026-12-11）修复：
+// 本版（2026-12-11 第二次改动）继续只动“传输层”，不碰业务逻辑：
+//   1. 视频请求改发 Accept-Encoding: identity，并在上游未压缩时回传 content-length
+//      —— 少一次 gzip 解压（免费实例只有 0.1 核），浏览器也能算出剩余进度
+//   2. 上游 403/451（区域封锁、防盗链）的域名缓存 90 秒快速失败
+//      —— 之前每个分片都要先等 1~4 秒才知道被封，播放器就在死线路上干耗
+//   3. m3u8 改写前先校验：上游不是 200、或者回来的不是清单，就原样透传
+//      —— 之前会把 403 的 HTML 逐行拼成分片地址，播放器接着去请求几十个假地址
+//   4. /proxy 支持 OPTIONS 预检（多域名分流 / 跨域带 Range 时必需）
+//
+// 本版（2026-12-11）上一轮修复：
 //   1. /proxy 不再转发上游 content-length —— Node 自带 fetch 会自动解压 body，
 //      但保留压缩前的 content-length，照抄这个头会让响应被截断（苹果CMS 接口都开了 gzip）
 //   2. /proxy 并发计数改到「流结束」再释放 —— 之前 pipe 完立刻减，长视频根本不占名额
@@ -269,6 +278,12 @@ String(process.env.PROXY_EXTRA_ALLOW || '')
 const learnedHosts = new Map();
 const LEARN_TTL = 30 * 60 * 1000;
 
+// 上游明确拒绝过的视频域名（区域封锁 / 防盗链），短时间直接快速失败。
+// 原来每个分片都要先等 1~4 秒才拿到 403，播放器就在这条死线路上反复耗时间，
+// 观感上就是「一卡一卡、切线路也慢」。缓存 90 秒足够播放器完成自动换线。
+const blockedHosts = new Map();
+const BLOCK_TTL = 90 * 1000;
+
 function hostAllowed(host) {
   host = String(host || '').toLowerCase();
   const exp = learnedHosts.get(host);
@@ -397,6 +412,15 @@ async function handleProxy(req, res, u, extraHeaders) {
     return sendText(res, 403, 'domain not in allowlist: ' + host);
   }
 
+  // 上游明确拒绝过的视频域名：90 秒内直接 403，不再去等一次超时/握手
+  const blocked = blockedHosts.get(host);
+  if (blocked && blocked.exp > Date.now()) {
+    return sendText(res, blocked.status, 'upstream blocked: ' + host, {
+      'Access-Control-Allow-Origin': '*',
+      'X-Proxy-Blocked': '1'
+    });
+  }
+
   const ip = clientIp(req);
   if (!rateOk(ip)) return sendText(res, 429, 'too many requests');
   if (activeProxies >= MAX_ACTIVE) return sendText(res, 503, 'proxy busy');
@@ -436,6 +460,10 @@ async function handleProxy(req, res, u, extraHeaders) {
     };
     if (req.headers.range) hdrs['Range'] = req.headers.range;
 
+    // 视频分片本身已经是压缩格式，再让 Node 解一遍 gzip/br 纯属浪费 CPU（免费实例只有一个核），
+    // 而且解压后长度和上游 content-length 对不上，只能发 chunked。要 identity 最省事。
+    if (isMedia) hdrs['Accept-Encoding'] = 'identity';
+
     // 解析器（yt-dlp）带出来的 http_headers 原样补上：会员/防盗链站点常常还认
     // Cookie、特定 UA 或 Sec-Fetch-*，只给 Referer 一样会被 403。
     // 这些头只在服务端内部使用，不进 URL、不落到日志里。
@@ -460,14 +488,27 @@ async function handleProxy(req, res, u, extraHeaders) {
 
     // 统一用全小写键，避免后面覆盖时出现「Content-Length 和 content-length 同时存在」
     // 导致 Node 发出重复响应头、客户端读到 0 字节。
-    // 注意：这里刻意不转发 content-length —— fetch 已经帮我们把 body 解压了，
-    // 但上游的 content-length 还是压缩前的长度，照抄会直接被截断（见文件头说明 1）。
+    // content-length 只在「上游没压缩」时转发：压缩过的长度是压缩前算的，
+    // 照抄会被截断（见文件头说明 1）。现在视频流一律要 identity，正好可以带上，
+    // 浏览器能算出剩余进度，也不会因为 chunked 在半路被掐断而莫名卡住。
     const out = {};
     ['content-type', 'accept-ranges', 'content-range',
       'content-disposition', 'etag', 'last-modified', 'cache-control'].forEach(function (k) {
       const v = upstream.headers.get(k);
       if (v) out[k] = v;
     });
+    if (!upstream.headers.get('content-encoding')) {
+      const len = upstream.headers.get('content-length');
+      if (len) out['content-length'] = len;
+    }
+
+    // 上游明确拒绝（区域封锁 / 防盗链）→ 记 90 秒，后续同域名的分片直接快速失败
+    if (upstream.status === 403 || upstream.status === 451) {
+      blockedHosts.set(host, { status: upstream.status, exp: Date.now() + BLOCK_TTL });
+      console.warn('[proxy] 上游拒绝 ' + upstream.status + ': ' + host + ' —— 90 秒内快速失败');
+    } else if (upstream.status < 400) {
+      blockedHosts.delete(host);
+    }
     out['access-control-allow-origin'] = '*';
     out['access-control-allow-headers'] = '*';
     out['access-control-expose-headers'] = 'Content-Length, Content-Range, Accept-Ranges';
@@ -482,6 +523,21 @@ async function handleProxy(req, res, u, extraHeaders) {
     //     只改分片行不改标签的话，fMP4 / 加密源一进代理就会去本站找 init.mp4，必然 404
     if (isPlaylist) {
       const text = await upstream.text();
+
+      // 上游不是 200，或者回来的压根不是清单（区域封锁页 / 防盗链页 / JSON 报错），
+      // 就原样透传，绝不当成清单去改写。
+      // 之前这里不看状态码：一个 403 的 HTML 会被逐行拼成「分片地址」，
+      // 播放器接着去请求几十个必然 404 的假地址，带宽和时间全耗在这上面。
+      const head = text.replace(/^\uFEFF/, '').trim().slice(0, 16);
+      if (upstream.status !== 200 || head.indexOf('#EXTM3U') !== 0) {
+        const bad = Buffer.from(text, 'utf8');
+        out['content-type'] = upstream.headers.get('content-type') || 'text/plain; charset=utf-8';
+        out['content-length'] = bad.length;
+        out['cache-control'] = 'no-store';
+        res.writeHead(upstream.status === 200 ? 502 : upstream.status, out);
+        return res.end(req.method === 'HEAD' ? undefined : bad);
+      }
+
       const toAbs = function (uri) {
         if (!uri || /^https?:\/\//i.test(uri)) return uri;
         try { return new URL(uri, target).href; } catch (e) { return uri; }
@@ -1627,6 +1683,18 @@ const server = http.createServer(function (req, res) {
   }
 
   if (url.pathname === '/proxy') {
+    // 预检：多域名分流 / 带 Range 的跨域请求会先发 OPTIONS，不给过就整条路都不通
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
+        'Access-Control-Allow-Headers': 'Range, Content-Type, Accept, Origin',
+        'Access-Control-Max-Age': '86400',
+        'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges',
+        'Content-Length': '0'
+      });
+      return res.end();
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       return sendText(res, 405, 'method not allowed');
     }

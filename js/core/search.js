@@ -508,9 +508,42 @@ function playEpisode(lineIdx, epIdx){
 function hasNextEpisode(){ const line = state.lines[state.lineIdx]; return !!(line && (state.epIdx + 1) < line.episodes.length); }
 function playNextEpisode(){ if(!hasNextEpisode()){ toast('已经是最后一集了'); return; } playEpisode(state.lineIdx, state.epIdx + 1); }
 
-/* 下一集预加载：只做「让浏览器提前建立连接」，不再整集预取。
- * 旧实现用 fetch(no-cors, no-store) 拉一次播放地址，遇到 mp4 直链等于把整集下载一遍，
- * 而 m3u8 的分片地址每次都不一样，预热不到，纯属白烧流量，故移除。 */
+/* 下一集预连接（预连接 / DNS 预取）：只让浏览器提前把「域名 → IP → TCP → TLS」
+ * 这几步做完，一个字节的正片内容都不下载，所以不会和当前集抢带宽。
+ * - 片尾前 35 秒：只做 dns-prefetch（DNS 结果缓存时间长，提前问好不亏）
+ * - 片尾前 12 秒：再加 preconnect（浏览器空闲连接一般只保留十几秒，太早连也会被回收）
+ * - 下一集和当前集同域名时跳过（连接本来就是热的）
+ * 旧实现是 fetch(no-cors, no-store) 直接把地址拉一遍：mp4 直链等于把整集下载，
+ * m3u8 每次分片地址都变又预热不到，纯白烧流量，已废弃。 */
+const _preLinked = { dns: new Set(), connect: new Set() };
+function preconnectNextEpisode(kind){
+  if(SETTINGS.autoNext === false) return;
+  const line = state.lines[state.lineIdx];
+  const ep = line && line.episodes[state.epIdx + 1];
+  if(!ep || !ep.url || !/^https?:/i.test(ep.url)) return;   // 磁力 / 离线地址没有可预连的域名
+  if(!document.head) return;
+
+  let origin = '';
+  try{ origin = new URL(ep.url).origin; }catch(e){ return; }
+  if(!origin || origin === location.origin) return;
+  try{
+    if(state.currentUrl && new URL(state.currentUrl).origin === origin) return;
+  }catch(e){}
+
+  const wantDns = !_preLinked.dns.has(origin) && _preLinked.dns.size < 20;
+  const wantConnect = kind === 'connect' && !_preLinked.connect.has(origin) && _preLinked.connect.size < 20;
+  if(!wantDns && !wantConnect) return;                      // 已经连过 / 长剧集不无限往 head 里堆 <link>
+
+  const add = (rel, cross) => {
+    const l = document.createElement('link');
+    l.rel = rel;
+    l.href = origin;
+    if(cross) l.crossOrigin = 'anonymous';
+    document.head.appendChild(l);
+  };
+  if(wantDns){ add('dns-prefetch', false); _preLinked.dns.add(origin); }
+  if(wantConnect){ add('preconnect', true); _preLinked.connect.add(origin); }
+}
 function startOutroCountdown(){
   if(state.outroRunning || state.outroCancelled) return;
   if(!hasNextEpisode()) return;
@@ -806,7 +839,12 @@ function handleTimeUpdate(){
      && d > (+SETTINGS.outroSec) + 5 && (d - t) <= (+SETTINGS.outroSec) && (d - t) > 0.3){
     startOutroCountdown();
   }
-  // 接近片尾时不再整集预取（见上方说明），保持原有连播逻辑不变
+  // 接近片尾时提前把下一集的域名连好（只握手，不下载内容）
+  const left = d - t;
+  if(left > 0){
+    if(left <= 35) preconnectNextEpisode('dns');
+    if(left <= 12) preconnectNextEpisode('connect');
+  }
 }
 function handleEnded(){
   if(state.currentUrl) setProgress(state.currentUrl, 0, 0);

@@ -17,7 +17,7 @@
  * 同版追加：/api/ 开头的请求（链接直下）一律不拦截。
  * （改图片/脚本后如果希望老用户立刻拿到新文件，把下面的 v8 数字往上加一位即可）
  */
-const CACHE_NAME = 'lingyuan-shell-v13';
+const CACHE_NAME = 'lingyuan-shell-v14';
 const CACHE_MAX = 80;   // 单个缓存最多留这么多条
 
 /* 只预缓存“离线也必须有”的文件，别把大文件或易变文件塞进来 */

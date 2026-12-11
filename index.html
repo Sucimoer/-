@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta name="theme-color" content="#0a0c10">
@@ -733,7 +733,9 @@
 <script src="js/core/account.js?v=20261211b"></script>
 <script src="js/core/ui.js?v=1"></script>
 <script src="js/core/player.js?v=20261211c"></script>
-<script src="js/core/search.js?v=20261211c"></script>
+<script src="js/core/search.js?v=20261211d"></script>
+<!-- 播放加速层：必须在 search.js 之后（它要接管 proxyUrl 与 hls.js 的 loader） -->
+<script src="js/core/net-boost.js?v=2"></script>
 <script src="js/core/profile.js?v=20261211b"></script>
 <script src="js/ai.js?v=1"></script>
 <script src="js/enhanced.js?v=1"></script>
