@@ -40,6 +40,7 @@ const { URL } = require('url');
 const { Readable } = require('stream');
 
 const ROOT = __dirname;
+const BOOT_REV = 'engine-v3';   // 每次改动引擎逻辑递增，线上 /api/dl/health 的 rev 能确认跑的是不是新代码
 const PORT = process.env.PORT || 8123;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 const IS_PROD = process.env.NODE_ENV === 'production' || !!process.env.RENDER;
@@ -1200,50 +1201,80 @@ async function dlProbeStream(url, headers) {
    Linux 版 yt-dlp_linux 是 ELF 可执行文件，不需要 python；
    发布页里不带后缀的 yt-dlp 是 python 脚本，Node 镜像里跑不起来。 */
 let dlInstalling = false;
+let dlInstallError = '';
+let dlInstallTries = 0;
+const dlInstallLog = [];
+function dlLog(s) {
+  const line = new Date().toISOString().slice(11, 19) + ' ' + s;
+  dlInstallLog.push(line);
+  if (dlInstallLog.length > 14) dlInstallLog.shift();
+  console.log('[dl] ' + s);
+}
+
+// GitHub 直连 + 几个常用镜像，哪个通走哪个
+const YTDLP_URLS = [
+  'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux',
+  'https://ghproxy.net/https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux',
+  'https://gh-proxy.com/https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux',
+  'https://ghfast.top/https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux'
+];
+
+// 边下边写盘，避免把 40MB 全塞内存；超时就中断换源
+async function dlFetchTo(url, dest, timeoutMs) {
+  const ac = new AbortController();
+  const timer = setTimeout(function () { ac.abort(); }, timeoutMs);
+  try {
+    const r = await fetch(url, { redirect: 'follow', signal: ac.signal });
+    if (!r.ok || !r.body) throw new Error('HTTP ' + r.status);
+    const stream = require('stream');
+    await stream.promises.pipeline(stream.Readable.fromWeb(r.body), fs.createWriteStream(dest, { mode: 0o755 }));
+    return fs.statSync(dest).size;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function dlAutoInstall() {
   if (dlInstalling || DL.engine || DL.detecting) return;
   if (process.platform === 'win32') return;                       // 本机有自己的引擎，不折腾
   if (String(process.env.DL_AUTO_INSTALL || '1') === '0') return; // 想关掉就设 DL_AUTO_INSTALL=0
   dlInstalling = true;
-  console.log('[dl] 没找到 yt-dlp，开始自动下载 Linux 独立版（约 40MB）…');
+  dlInstallTries++;
+  dlInstallError = '';
+  dlLog('没找到 yt-dlp，开始自动下载 Linux 独立版（约 40MB），第 ' + dlInstallTries + ' 次');
   (async function () {
-    const dir = path.join(ROOT, 'engine');
-    let dest = path.join(dir, 'yt-dlp');
-    const urls = [
-      'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux',
-      'https://ghproxy.net/https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux'
-    ];
-    for (let i = 0; i < urls.length && !DL.engine; i++) {
+    const dirs = [path.join(ROOT, 'engine'), path.join(ROOT, 'bin')];
+    for (let i = 0; i < YTDLP_URLS.length && !DL.engine; i++) {
+      const url = YTDLP_URLS[i];
+      let dest = '';
+      for (let d = 0; d < dirs.length; d++) {
+        try { fs.mkdirSync(dirs[d], { recursive: true }); fs.accessSync(dirs[d], fs.constants.W_OK); dest = path.join(dirs[d], 'yt-dlp'); break; } catch (e) {}
+      }
+      if (!dest) { dest = path.join(require('os').tmpdir(), 'yt-dlp'); }
       try {
-        const r = await fetch(urls[i], { redirect: 'follow', signal: AbortSignal.timeout(240000) });
-        if (!r.ok) { console.warn('[dl] 下载失败 HTTP ' + r.status); continue; }
-        const buf = Buffer.from(await r.arrayBuffer());
-        if (buf.length < 2 * 1024 * 1024 || buf[0] !== 0x7f || buf[1] !== 0x45) {
-          console.warn('[dl] 下到的不是 ELF 可执行文件（' + buf.length + ' 字节），换源');
-          continue;
-        }
-        try {
-          fs.mkdirSync(dir, { recursive: true });
-          fs.writeFileSync(dest, buf, { mode: 0o755 });
-        } catch (e) {
-          dest = path.join(require('os').tmpdir(), 'yt-dlp');   // 目录不可写就退到临时目录
-          fs.writeFileSync(dest, buf, { mode: 0o755 });
-        }
+        dlLog('下载源 ' + (i + 1) + '/' + YTDLP_URLS.length + ': ' + url);
+        const size = await dlFetchTo(url, dest, 150000);
+        if (size < 2 * 1024 * 1024) throw new Error('只下了 ' + Math.round(size / 1024) + 'KB，不像完整文件');
+        const head = Buffer.alloc(2);
+        const fd = fs.openSync(dest, 'r'); fs.readSync(fd, head, 0, 2, 0); fs.closeSync(fd);
+        if (head[0] !== 0x7f || head[1] !== 0x45) throw new Error('不是 ELF 可执行文件，可能被拦成了网页');
+        try { fs.chmodSync(dest, 0o755); } catch (e) {}
         const out = await dlProbe(dest, ['--version']);
-        if (/\d+\.\d+/.test(out)) {
-          DL.engine = dest;
-          DL.version = (out.trim().split(/\s+/).pop() || '').slice(0, 20);
-          console.log('[dl] 自动安装成功: yt-dlp v' + DL.version);
-          try { fs.writeFileSync(path.join(dir, '.ytdlp-status'), 'YTDLP_RUNTIME_OK'); } catch (e) {}
-        } else {
-          console.warn('[dl] 下载完成但跑不起来，换源');
-        }
+        if (!/\d+\.\d+/.test(out)) throw new Error('下载完成但跑不起来（' + (out || '无输出').slice(0, 60) + '）');
+        DL.engine = dest;
+        DL.version = (out.trim().split(/\s+/).pop() || '').slice(0, 20);
+        dlLog('自动安装成功: v' + DL.version + ' → ' + dest);
+        try { fs.writeFileSync(path.join(path.dirname(dest), '.ytdlp-status'), 'YTDLP_RUNTIME_OK'); } catch (e) {}
       } catch (e) {
-        console.warn('[dl] 自动安装出错: ' + e.message);
+        dlInstallError = String((e && e.message) || e).slice(0, 160);
+        dlLog('源 ' + (i + 1) + ' 失败: ' + dlInstallError);
       }
     }
-    if (!DL.engine) console.warn('[dl] 自动安装失败，链接下载/在线点播仍不可用');
     dlInstalling = false;
+    if (!DL.engine) {
+      dlLog('自动安装失败，' + (dlInstallTries < 6 ? '60 秒后重试' : '已重试多次，请检查服务器外网'));
+      if (dlInstallTries < 6) setTimeout(dlAutoInstall, 60000);
+    }
   })();
 }
 
@@ -1456,6 +1487,7 @@ function handleDownloadApi(req, res, u) {
     });
     return sendJson(res, 200, {
       ok: !!DL.engine,
+      rev: BOOT_REV,
       detecting: DL.detecting,
       installing: dlInstalling,
       version: DL.version,
@@ -1465,7 +1497,65 @@ function handleDownloadApi(req, res, u) {
       queued: DL.queue.length,
       max: DL.maxRunning,
       protected: !!DL.token,
-      buildStatus: buildStatus
+      buildStatus: buildStatus,
+      installError: dlInstallError,
+      installLog: dlInstallLog.slice(-6)
+    });
+  }
+
+  // 排障用：一次性看清运行环境、引擎文件、ffmpeg、构建痕迹
+  if (sub === 'diag') {
+    function look(p) {
+      try {
+        const st = fs.statSync(p);
+        return { path: p, size: Math.round(st.size / 1024) + 'KB', mode: (st.mode & 0o777).toString(8) };
+      } catch (e) { return null; }
+    }
+    return Promise.all([
+      dlProbe('ffmpeg', ['-version']),
+      dlProbe(path.join(ROOT, 'engine', 'yt-dlp'), ['--version']),
+      dlProbe(path.join(ROOT, 'bin', 'yt-dlp'), ['--version'])
+    ]).then(function (r) {
+      return sendJson(res, 200, {
+        rev: BOOT_REV,
+        node: process.version,
+        platform: process.platform + '/' + process.arch,
+        cwd: process.cwd(),
+        root: ROOT,
+        pathEnv: String(process.env.PATH || '').slice(0, 300),
+        render: {
+          isRender: !!process.env.RENDER,
+          commit: String(process.env.RENDER_GIT_COMMIT || '').slice(0, 8),
+          branch: String(process.env.RENDER_GIT_BRANCH || ''),
+          service: String(process.env.RENDER_SERVICE_NAME || '')
+        },
+        files: {
+          engineDir: (function () { try { return fs.readdirSync(path.join(ROOT, 'engine')); } catch (e) { return 'NO_DIR'; } })(),
+          binDir: (function () { try { return fs.readdirSync(path.join(ROOT, 'bin')); } catch (e) { return 'NO_DIR'; } })(),
+          engineBin: look(path.join(ROOT, 'engine', 'yt-dlp')),
+          binBin: look(path.join(ROOT, 'bin', 'yt-dlp')),
+          tmpBin: look(path.join(require('os').tmpdir(), 'yt-dlp')),
+          status: (function () {
+            const o = {};
+            ['engine', 'bin'].forEach(function (d) {
+              try { o[d] = fs.readFileSync(path.join(ROOT, d, '.ytdlp-status'), 'utf8').trim(); } catch (e) { o[d] = 'NONE'; }
+            });
+            return o;
+          })()
+        },
+        probes: {
+          ffmpeg: String(r[0] || '').slice(0, 120),
+          engineBin: String(r[1] || '').slice(0, 120),
+          binBin: String(r[2] || '').slice(0, 120)
+        },
+        engine: DL.engine,
+        version: DL.version,
+        ffmpeg: DL.ffmpeg,
+        installing: dlInstalling,
+        installTries: dlInstallTries,
+        installError: dlInstallError,
+        installLog: dlInstallLog
+      });
     });
   }
 
