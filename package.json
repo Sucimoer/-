@@ -3,8 +3,12 @@
   "version": "1.0.0",
   "description": "澪鸢 - 全网影视聚合搜索与播放器（静态托管 + /proxy CORS 代理）",
   "main": "server.js",
+  "private": true,
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "build": "node build.js",
+    "postinstall": "node build.js",
+    "test": "node js/_smoke_test.js"
   },
   "engines": {
     "node": ">=18"

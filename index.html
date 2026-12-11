@@ -3,10 +3,11 @@
 <head>
 <meta name="theme-color" content="#0a0c10">
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>澪鸢 · 全网影视搜索</title>
 <!-- 修改处 1：网页图标 favicon -->
-<link rel="icon" href="picture/kuangsan.png">
+<link rel="icon" type="image/webp" href="picture/kuangsan.webp">
+<link rel="apple-touch-icon" href="picture/icon-192.png">
 <!-- PWA 安装清单 -->
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
@@ -17,12 +18,13 @@
 <link rel="dns-prefetch" href="https://cdn.staticfile.org">
 
 <!-- 引入 CSS 样式 -->
-<link rel="stylesheet" href="css/style.css?v=20261208">
-<link rel="stylesheet" href="css/ai.css?v=20261208">
-<link rel="stylesheet" href="css/enhanced.css?v=20261208">
+<link rel="stylesheet" href="css/style.css?v=20261211a">
+<link rel="stylesheet" href="css/ai.css?v=20261211a">
+<link rel="stylesheet" href="css/enhanced.css?v=20261211a">
+<link rel="stylesheet" href="css/announcement.css?v=20261211a">
 
 <!-- 依赖库加载器 -->
-<script src="js/lib-ready.js?v=20261208"></script>
+<script src="js/lib-ready.js?v=1"></script>
 </head>
 <body>
 
@@ -36,7 +38,7 @@
 <header class="top">
   <div class="brand" onclick="goHome()">
     <!-- 修改处 2：顶部 Logo -->
-    <img class="mark" src="picture/kuangsan.png" alt="logo">
+    <img class="mark" src="picture/kuangsan.webp" alt="logo">
     <span>澪鸢</span>
   </div>
   <button class="live-entry" id="liveEntry" onclick="openLive()" title="直播频道">📺 直播</button>
@@ -53,20 +55,22 @@
 
 <main>
   <div id="view-home" class="view active">
-    <div class="home-hero">
-      <h1>全网影视 · 一站搜索</h1>
-      <p>输入片名，立刻找到可播放的资源</p>
-      <div class="hot-tags">
-        <span onclick="quickSearch('葬送的芙莉莲')">葬送的芙莉莲</span>
-        <span onclick="quickSearch('咒术回战')">咒术回战</span>
-        <span onclick="quickSearch('鬼灭之刃')">鬼灭之刃</span>
-        <span onclick="quickSearch('我推的孩子')">我推的孩子</span>
-        <span onclick="quickSearch('间谍过家家')">间谍过家家</span>
-        <span onclick="quickSearch('进击的巨人')">进击的巨人</span>
-        <span onclick="quickSearch('孤独摇滚')">孤独摇滚</span>
-        <span onclick="quickSearch('电锯人')">电锯人</span>
+    <!-- 首页轮播 Banner（对标截同款：背景群像 + 压暗渐变 + 标签/标题/简介 + 底部海报条 + 左右箭头） -->
+    <section class="home-banner" id="homeBanner" aria-label="推荐轮播">
+      <div class="hb-stage" id="hbStage"></div>
+      <div class="hb-mask"></div>
+
+      <button class="hb-arrow hb-prev" id="hbPrev" type="button" aria-label="上一个">‹</button>
+      <button class="hb-arrow hb-next" id="hbNext" type="button" aria-label="下一个">›</button>
+
+      <div class="hb-content" id="hbContent">
+        <div class="hb-tags" id="hbTags"></div>
+        <h1 class="hb-title" id="hbTitle"></h1>
+        <p class="hb-desc" id="hbDesc"></p>
       </div>
-    </div>
+
+      <div class="hb-thumbs" id="hbThumbs"></div>
+    </section>
   </div>
 
   <div id="view-results" class="view">
@@ -220,6 +224,24 @@
     </div>
     <button class="clear-close" onclick="closeOfflineDialog()">✕</button>
   </div>
+  <!-- 链接直下（yt-dlp 引擎，跑在本地 node server.js 上） -->
+  <div class="dl-bar" id="dlBar">
+    <div class="dl-row">
+      <input class="dl-input" id="dlUrl" type="text" spellcheck="false" autocomplete="off"
+             placeholder="粘贴视频链接（B站 / YouTube / 抖音 / 微博 / 直链 mp4…）"
+             onkeydown="if(event.key==='Enter'){event.preventDefault();startLinkDownload();}">
+      <select class="dl-select" id="dlQuality" title="画质">
+        <option value="1080" selected>1080P</option>
+        <option value="720">720P</option>
+        <option value="480">480P</option>
+        <option value="best">最高画质</option>
+        <option value="audio">仅音频</option>
+      </select>
+      <button class="dl-play" id="dlPlay" onclick="playLinkOnline()">▶ 播放</button>
+      <button class="dl-go" id="dlGo" onclick="startLinkDownload()">下载</button>
+    </div>
+    <div class="dl-tip" id="dlTip">正在检测下载引擎…</div>
+  </div>
   <div class="clear-body" id="offlineBody" style="padding:0"></div>
   <div class="clear-foot">
     <div class="clear-summary" id="offlineSummary">—</div>
@@ -356,6 +378,30 @@
   <div class="clear-foot">
     <div class="clear-actions">
       <button class="clear-btn ghost" onclick="closeAvatarDialog()">完成</button>
+    </div>
+  </div>
+</div>
+
+<!-- ========== 站点公告（内容在根目录 announcement.js，逻辑在 js/announcement.js） ========== -->
+<div class="clear-mask ann-mask" id="annMask"></div>
+<div class="clear-dialog ann-dialog" id="annDialog" role="dialog" aria-modal="true" aria-labelledby="annTitle">
+  <div class="clear-head ann-head">
+    <div class="ann-head-txt">
+      <div class="ann-badge" id="annBadge">站点公告</div>
+      <h2 id="annTitle">—</h2>
+      <div class="sub" id="annSub" style="display:none"></div>
+    </div>
+    <div class="ann-head-side">
+      <span class="ann-date" id="annDate"></span>
+      <button class="clear-close" type="button" onclick="closeAnnouncement('confirm')" aria-label="关闭">✕</button>
+    </div>
+  </div>
+  <div class="clear-body ann-body" id="annBody"></div>
+  <div class="clear-foot ann-foot">
+    <div class="ann-tip" id="annTip" style="display:none"></div>
+    <div class="clear-actions">
+      <button class="clear-btn ghost" type="button" id="annDismissBtn" onclick="closeAnnouncement('dismiss')">不再显示</button>
+      <button class="clear-btn primary" type="button" id="annOkBtn" onclick="closeAnnouncement('confirm')">确认</button>
     </div>
   </div>
 </div>
@@ -497,6 +543,13 @@
       </div>
     </div>
     <div class="hint">开机自启与托盘行为需要配合桌面客户端（Electron 等）使用；在纯浏览器环境下仅保存你的选择。</div>
+
+    <div class="pane-title" style="margin-top:28px">站点公告</div>
+    <div class="set-card">
+      <div class="sw-name">📢 公告</div>
+      <div class="sw-desc" style="margin-bottom:12px">错过了进站弹窗，可以从这里重新打开查看。点「不再显示」只影响这条公告，内容更新后仍会重新弹出。</div>
+      <button class="mini-btn" style="width:100%" onclick="openAnnouncement(true)">📢 打开最近公告</button>
+    </div>
   </section>
 
   <section class="panel-pane" id="pane-habit">
@@ -652,7 +705,7 @@
 
 <button class="ai-fab" id="aiFab" type="button" aria-label="AI 助手">
   <!-- 修改处 3：右下角 AI 悬浮按钮图标 -->
-  <img src="picture/bai.png" alt="AI">
+  <img src="picture/bai.webp" alt="AI">
   <span class="ai-fab-dot" id="aiFabDot" style="display:none"></span>
 </button>
 
@@ -660,7 +713,7 @@
   <header class="ai-head">
     <div class="ai-head-ava">
       <!-- 修改处 4：AI 助手面板头部头像 -->
-      <img src="picture/bai.png" alt="AI">
+      <img src="picture/bai.webp" alt="AI">
     </div>
     <div class="ai-head-txt">
       <div class="ai-head-title">澪鸢 AI 助手</div>
@@ -705,11 +758,21 @@
   </div>
 </section>
 
-<!-- 引入 JS 逻辑 -->
-<script src="js/live-data.js?v=20261208"></script>
-<script src="js/core.js?v=20261208"></script>
-<script src="js/ai.js?v=20261208"></script>
-<script src="js/enhanced.js?v=20261208"></script>
+<!-- 站点公告内容（改公告只改这个文件） -->
+<script src="announcement.js?v=1"></script>
+<!-- 引入 JS 逻辑（core.js 已按功能拆分，顺序不能调换） -->
+<script src="js/live-data.js?v=1"></script>
+<script src="js/core/core.js?v=1"></script>
+<script src="js/core/account.js?v=20261211b"></script>
+<script src="js/core/ui.js?v=1"></script>
+<script src="js/core/player.js?v=20261211b"></script>
+<script src="js/core/search.js?v=20261211c"></script>
+<script src="js/core/profile.js?v=20261211b"></script>
+<script src="js/ai.js?v=1"></script>
+<script src="js/enhanced.js?v=1"></script>
+<script src="js/offline-link.js?v=1"></script>
+<script src="js/source-finder.js?v=1"></script>
+<script src="js/announcement.js?v=1"></script>
 <script>
 // PWA：仅 https / localhost 环境注册（file:// 打开不生效，静默跳过）
 if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){
