@@ -41,15 +41,36 @@ function worthIt(rawSize, packedSize) {
   return rawSize >= 1024 && packedSize < rawSize * 0.95;
 }
 
-function needsRebuild(src, target) {
+// 判断压缩包是否需要重建：直接"解开压缩包、和源码逐字节比对"，
+// 不再靠修改时间。原因：git 检出/网页上传都会改写文件时间戳，
+// 时间戳新旧并不可信，一旦误判就会发生"源码改了、线上还发旧压缩包"。
+const crypto = require('crypto');
+
+function sha1(buf) {
+  return crypto.createHash('sha1').update(buf).digest('hex');
+}
+
+function needsRebuild(src, target, srcBuf) {
   if (FORCE) return true;
+
+  let packed;
   try {
-    const t = fs.statSync(target);
-    const s = fs.statSync(src);
-    return t.mtimeMs < s.mtimeMs || t.size === 0;
+    packed = fs.readFileSync(target);
   } catch (e) {
-    return true;
+    return true;                       // 没有压缩包，必须生成
   }
+  if (!packed.length) return true;     // 空文件，必须重建
+
+  let plain;
+  try {
+    plain = target.endsWith('.br')
+      ? zlib.brotliDecompressSync(packed)
+      : zlib.gunzipSync(packed);
+  } catch (e) {
+    return true;                       // 压缩包损坏，重建
+  }
+
+  return sha1(plain) !== sha1(srcBuf); // 内容一致就跳过，不一致才重压
 }
 
 const files = walk(ROOT, []);
@@ -60,7 +81,7 @@ for (const file of files) {
   rawTotal += buf.length;
 
   // brotli：质量 11 太慢，质量 9 在构建阶段完全够用
-  if (needsRebuild(file, file + '.br')) {
+  if (needsRebuild(file, file + '.br', buf)) {
     const br = zlib.brotliCompressSync(buf, {
       params: {
         [zlib.constants.BROTLI_PARAM_QUALITY]: 9,
@@ -80,7 +101,7 @@ for (const file of files) {
     try { brTotal += fs.statSync(file + '.br').size; } catch (e) { brTotal += buf.length; }
   }
 
-  if (needsRebuild(file, file + '.gz')) {
+  if (needsRebuild(file, file + '.gz', buf)) {
     const gz = zlib.gzipSync(buf, { level: 9 });
     if (worthIt(buf.length, gz.length)) {
       fs.writeFileSync(file + '.gz', gz);
