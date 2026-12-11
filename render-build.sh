@@ -4,11 +4,15 @@
 #
 # 用法：Render 面板 → 服务 Settings → Build Command 改成
 #         bash render-build.sh
-#       Start Command 一般保持 node server.js 不用改
+#       Start Command 一般保持 node server.js
 #
-# 说明：实测你的 Render 实例自带 ffmpeg，只缺 yt-dlp，所以这里优先
-#      只补 yt-dlp；ffmpeg 万一没有才现场下载静态版。
-#      任何一步失败都不会让构建挂掉（站点照常能开，只是没有下载功能）。
+# 关键：必须下 yt-dlp_linux（ELF 独立可执行文件）。
+#      发布页里那个不带后缀的 yt-dlp 是 python 脚本包，开头是
+#      #!/usr/bin/env python3；Render 的 Node 镜像没有 python3，
+#      下下来也跑不起来 —— 这就是之前「构建显示成功、线上仍提示
+#      没装 yt-dlp」的原因。
+#
+# 任何一步失败都不会让构建挂掉（站点照常能开，只是没有下载功能）。
 # ============================================================
 set -uo pipefail
 
@@ -17,29 +21,58 @@ node build.js || echo "!! build.js 失败，继续（不压缩也能跑）"
 
 mkdir -p bin
 
-echo "==> [2/3] 准备 yt-dlp"
+echo "==> [2/3] 准备 yt-dlp（Linux 独立版，不依赖 python）"
 if ./bin/yt-dlp --version >/dev/null 2>&1; then
   echo "   已存在: $(./bin/yt-dlp --version)"
 else
-  YTDLP_URLS=(
-    "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
-    "https://ghproxy.net/https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
-    "https://gh-proxy.com/https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
+  rm -f bin/yt-dlp
+  URLS=(
+    "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux"
+    "https://ghproxy.net/https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux"
+    "https://gh-proxy.com/https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux"
   )
-  YTDLP_OK=0
-  for u in "${YTDLP_URLS[@]}"; do
-    echo "   尝试: $u"
-    if curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 25 -o bin/yt-dlp "$u"; then
-      chmod +x bin/yt-dlp
-      if ./bin/yt-dlp --version >/dev/null 2>&1; then
-        echo "   OK: $(./bin/yt-dlp --version)"
-        YTDLP_OK=1
-        break
+  OK=0
+  for u in "${URLS[@]}"; do
+    echo "   下载: $u"
+    rm -f bin/yt-dlp
+    if curl -fL --retry 2 --retry-delay 2 --connect-timeout 25 --max-time 900 -o bin/yt-dlp "$u"; then
+      MAGIC=$(head -c 4 bin/yt-dlp | od -An -tx1 | tr -d ' \n')
+      if [ "$MAGIC" = "7f454c46" ]; then
+        chmod +x bin/yt-dlp
+        if ./bin/yt-dlp --version >/dev/null 2>&1; then
+          echo "   OK: $(./bin/yt-dlp --version)"
+          OK=1
+          break
+        fi
+        echo "   是 ELF 但跑不起来（可能缺依赖），换源"
+      else
+        echo "   下到的不是可执行文件（$MAGIC），丢弃换源"
       fi
     fi
-    echo "   这个源不行，换下一个"
   done
-  [ "$YTDLP_OK" = "1" ] || echo "!! yt-dlp 没装成功，线上「链接下载/点播」会显示不可用"
+
+  # 退路：独立版全挂但机器上恰好有 python3，就用 python 脚本版
+  if [ "$OK" = "0" ] && command -v python3 >/dev/null 2>&1; then
+    echo "   退路：检测到 python3，改用脚本版"
+    for u in "${URLS[@]/yt-dlp_linux/yt-dlp}"; do
+      rm -f bin/yt-dlp
+      if curl -fL --retry 2 --connect-timeout 25 --max-time 600 -o bin/yt-dlp "$u"; then
+        chmod +x bin/yt-dlp
+        if ./bin/yt-dlp --version >/dev/null 2>&1; then
+          echo "   OK: $(./bin/yt-dlp --version)"
+          OK=1
+          break
+        fi
+      fi
+    done
+  fi
+
+  if [ "$OK" = "1" ]; then
+    echo "YTDLP_OK" > bin/.ytdlp-status
+  else
+    echo "YTDLP_MISSING" > bin/.ytdlp-status
+    echo "!! yt-dlp 没装成功：三个下载源都不通或被拦，线上「链接下载/点播」会提示不可用"
+  fi
 fi
 
 echo "==> [3/3] 检查 ffmpeg"
@@ -52,8 +85,8 @@ else
   )
   FF_OK=0
   for u in "${FF_URLS[@]}"; do
-    echo "   尝试: $u"
-    if curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 25 -o /tmp/ff.tar.xz "$u"; then
+    echo "   下载: $u"
+    if curl -fL --retry 2 --retry-delay 2 --connect-timeout 25 --max-time 900 -o /tmp/ff.tar.xz "$u"; then
       rm -rf /tmp/ffx && mkdir -p /tmp/ffx
       if tar -xJf /tmp/ff.tar.xz -C /tmp/ffx 2>/dev/null; then
         FF_BIN=$(find /tmp/ffx -type f -name ffmpeg 2>/dev/null | head -n1)
@@ -69,11 +102,15 @@ else
         fi
       fi
     fi
-    echo "   这个源不行，换下一个"
   done
   [ "$FF_OK" = "1" ] || echo "!! ffmpeg 没装成功，B 站这类分离音轨的站点会没声音"
 fi
 
 echo "==> 收尾"
 ls -lh bin 2>/dev/null || true
+if [ -x bin/yt-dlp ]; then
+  echo "引擎自检: $(./bin/yt-dlp --version 2>&1 | head -n1)"
+else
+  echo "引擎自检: 没有可执行的 bin/yt-dlp"
+fi
 echo "构建完成"

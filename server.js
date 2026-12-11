@@ -369,7 +369,7 @@ const MEDIA_PATH = /\.(m3u8|ts|m4s|mp4|m4v|mov|flv|mkv|webm|mp3|m4a|aac|key|vtt|
 /* =========================================================
  * /proxy 主流程：流式转发 + 清单改写
  * =======================================================*/
-async function handleProxy(req, res, u) {
+async function handleProxy(req, res, u, extraHeaders) {
   const target = u.searchParams.get('url');
   if (!target || !/^https?:\/\//i.test(target)) return sendText(res, 400, 'missing url param');
 
@@ -434,6 +434,20 @@ async function handleProxy(req, res, u) {
       'Origin': origin
     };
     if (req.headers.range) hdrs['Range'] = req.headers.range;
+
+    // 解析器（yt-dlp）带出来的 http_headers 原样补上：会员/防盗链站点常常还认
+    // Cookie、特定 UA 或 Sec-Fetch-*，只给 Referer 一样会被 403。
+    // 这些头只在服务端内部使用，不进 URL、不落到日志里。
+    if (extraHeaders && typeof extraHeaders === 'object') {
+      Object.keys(extraHeaders).forEach(function (k) {
+        const v = extraHeaders[k];
+        if (!v) return;
+        const lk = String(k).toLowerCase();
+        if (lk === 'range' || lk === 'host' || lk === 'content-length' || lk === 'connection' || lk === 'accept-encoding') return;
+        const canon = lk.split('-').map(function (s, i) { return i ? s.charAt(0).toUpperCase() + s.slice(1) : s; }).join('-');
+        hdrs[canon] = String(v);
+      });
+    }
 
     const upstream = await fetch(target, {
       method: req.method === 'HEAD' ? 'HEAD' : 'GET',
@@ -1057,52 +1071,53 @@ function dlHasAudio(f) { return !!(f && f.acodec && f.acodec !== 'none'); }
 // 直链 mp4/flv 这类"整个文件"格式，yt-dlp 不填 vcodec/acodec，当成音视频一体处理
 function dlCodecsUnknown(f) { return !f.vcodec && !f.acodec; }
 
-/* 从 yt-dlp 的 formats 里挑一条最省事的播放路径 */
-function dlPickPlayable(info, quality) {
+/* 从 yt-dlp 的 formats 里排出所有能试的播放路径，画质从高到低
+   为什么要排一串而不是挑一条：会员视频/防盗链站点的免费格式有时能取，
+   高清那条却被 403。只挑最高画质就整条挂掉，排一串才能自动退到能播的那档。 */
+function dlPickCandidates(info, quality) {
   const lim = dlHeightLimit(quality);
   const fmts = (Array.isArray(info.formats) ? info.formats : []).filter(function (f) {
     if (!f || !f.url) return false;
     const h = f.height || 0;
     return !lim || !h || h <= lim;
   });
+  const base = info.http_headers || {};
+  const cands = [];
 
   // ① 音视频一体的文件：浏览器直接能播
-  const muxed = fmts.filter(function (f) {
+  fmts.filter(function (f) {
     return /^(mp4|webm|mov)$/i.test(f.ext || '') && ((dlHasVideo(f) && dlHasAudio(f)) || dlCodecsUnknown(f));
-  });
-  if (muxed.length) {
-    muxed.sort(function (a, b) { return (b.height || 0) - (a.height || 0) || (b.tbr || 0) - (a.tbr || 0); });
-    const best = muxed[0];
-    return { mode: 'direct', streamUrl: best.url, height: best.height || 0, headers: best.http_headers || info.http_headers || {} };
-  }
+  }).sort(function (a, b) { return (b.height || 0) - (a.height || 0) || (b.tbr || 0) - (a.tbr || 0); })
+    .forEach(function (f) {
+      cands.push({ mode: 'direct', streamUrl: f.url, height: f.height || 0, headers: f.http_headers || base });
+    });
 
   // ② HLS 清单（自带声音的），交给前端 hls.js
-  const hls = fmts.filter(function (f) {
+  fmts.filter(function (f) {
     return /m3u8/i.test(f.protocol || '') && (dlHasAudio(f) || dlCodecsUnknown(f));
-  });
-  if (hls.length) {
-    hls.sort(function (a, b) { return (b.height || 0) - (a.height || 0); });
-    return { mode: 'hls', streamUrl: hls[0].url, height: hls[0].height || 0, headers: hls[0].http_headers || info.http_headers || {} };
-  }
+  }).sort(function (a, b) { return (b.height || 0) - (a.height || 0); })
+    .forEach(function (f) {
+      cands.push({ mode: 'hls', streamUrl: f.url, height: f.height || 0, headers: f.http_headers || base });
+    });
 
   // ③ DASH：画面和声音是两条流，只能边合边播
   const vs = fmts.filter(function (f) {
     return dlHasVideo(f) && !dlHasAudio(f) && /^(mp4|m4v|webm|mkv)$/i.test(f.ext || '');
-  });
-  const as = fmts.filter(function (f) { return !dlHasVideo(f) && dlHasAudio(f); });
-  if (vs.length && as.length) {
-    vs.sort(function (a, b) { return (b.height || 0) - (a.height || 0) || (b.tbr || 0) - (a.tbr || 0); });
-    as.sort(function (a, b) { return (b.tbr || 0) - (a.tbr || 0); });
-    return {
-      mode: 'merge',
-      streamUrl: vs[0].url,
-      audioUrl: as[0].url,
-      height: vs[0].height || 0,
-      headers: vs[0].http_headers || info.http_headers || {}
-    };
+  }).sort(function (a, b) { return (b.height || 0) - (a.height || 0) || (b.tbr || 0) - (a.tbr || 0); });
+  const as = fmts.filter(function (f) { return !dlHasVideo(f) && dlHasAudio(f); })
+    .sort(function (a, b) { return (b.tbr || 0) - (a.tbr || 0); });
+  if (as.length) {
+    vs.forEach(function (v) {
+      cands.push({
+        mode: 'merge',
+        streamUrl: v.url,
+        audioUrl: as[0].url,
+        height: v.height || 0,
+        headers: v.http_headers || base
+      });
+    });
   }
-
-  return { mode: 'none' };
+  return cands;
 }
 
 // 跑一次 yt-dlp 拿 JSON 元信息
@@ -1137,6 +1152,31 @@ function dlRunJson(args, timeoutMs) {
   });
 }
 
+/* 取流探活：只读第一小块就断开，不用把整个文件拉下来 */
+function dlStreamOk(code) {
+  return code === 200 || code === 206 || (code >= 300 && code < 400);
+}
+
+async function dlProbeStream(url, headers) {
+  if (!url) return -1;
+  const h = { 'User-Agent': UA, 'Accept': '*/*', 'Range': 'bytes=0-1023' };
+  const src = headers || {};
+  Object.keys(src).forEach(function (k) {
+    const lk = String(k).toLowerCase();
+    if (!src[k] || lk === 'range' || lk === 'host' || lk === 'accept-encoding' || lk === 'content-length') return;
+    h[k] = String(src[k]);
+  });
+  try {
+    const r = await fetch(url, { method: 'GET', headers: h, redirect: 'follow', signal: AbortSignal.timeout(9000) });
+    try {
+      if (r.body) { const rd = r.body.getReader(); await rd.read(); try { rd.cancel(); } catch (e) {} }
+    } catch (e) {}
+    return r.status;
+  } catch (e) {
+    return -1;   // 网络层失败：不能当成「流没问题」
+  }
+}
+
 async function dlResolvePlay(req, res, u) {
   if (!DL.engine) return sendJson(res, 503, { error: '服务器上没装 yt-dlp，在线点播不可用' });
 
@@ -1161,12 +1201,31 @@ async function dlResolvePlay(req, res, u) {
     return sendJson(res, 502, { error: '解析失败：' + (e.message || '未知错误') });
   }
 
-  const pick = dlPickPlayable(info, quality);
-  if (pick.mode === 'none') {
+  const cands = dlPickCandidates(info, quality);
+  if (!cands.length) {
     return sendJson(res, 422, {
       error: '这个链接没有能直接在线播的流（只有分离画面/声音且无音频轨），请点「下载」存到片库再看',
       title: info.title || ''
     });
+  }
+
+  // 下发地址前先探活：会员视频/防盗链的流经常「有地址、取流 403」，
+  // 直接丢给浏览器就是黑屏，往后退一档能播的反而更好。
+  let pick = null;
+  const tried = [];
+  for (let i = 0; i < cands.length && i < 6; i++) {
+    const c = cands[i];
+    const vCode = await dlProbeStream(c.streamUrl, c.headers);
+    const aCode = c.mode === 'merge' ? await dlProbeStream(c.audioUrl, c.headers) : 0;
+    tried.push(c.mode + '@' + (c.height || '?') + ':' + vCode + (c.mode === 'merge' ? '/' + aCode : ''));
+    if (dlStreamOk(vCode) && (c.mode !== 'merge' || dlStreamOk(aCode))) { pick = c; break; }
+  }
+  if (!pick) {
+    // 全都不通也比直接报错强：拿最好的一档试一把，播放器失败了还能点下载
+    console.warn('[dl] 候选流探活全部失败: ' + tried.join(' '));
+    pick = cands[0];
+  } else if (tried.length > 1) {
+    console.log('[dl] 探活后退到: ' + tried[tried.length - 1]);
   }
 
   const id = crypto.randomBytes(6).toString('hex');
@@ -1218,7 +1277,9 @@ function dlStreamEntry(req, res, u) {
   }
   const inner = new URL('http://local/proxy?url=' + encodeURIComponent(entry.streamUrl) +
     '&ref=' + encodeURIComponent(entry.page || ''));
-  return handleProxy(req, res, inner);
+  // 把解析时拿到的 http_headers（Cookie / UA 等）一并带上，
+  // 会员视频的 CDN 常常只认这一套头，光有 Referer 会被 403
+  return handleProxy(req, res, inner, entry.headers);
 }
 
 /* DASH：ffmpeg 把画面流+声音流合成 fragmented mp4 直接吐给浏览器，不落盘 */
@@ -1251,30 +1312,54 @@ function dlMergeStream(req, res, u) {
   let err = '';
   proc.stderr.on('data', function (c) { err = (err + c.toString('utf8')).slice(-2000); });
 
-  res.writeHead(200, {
-    'Content-Type': 'video/mp4',
-    'Cache-Control': 'no-store',
-    'Accept-Ranges': 'none',
-    'X-Content-Type-Options': 'nosniff'
+  // 先别急着发 200：ffmpeg 被 CDN 403 时一行数据都吐不出来，
+  // 提前发头的话浏览器只会得到「0 字节的 200」直接黑屏，看不到原因。
+  // 所以等第一块数据到了再发头，超时就回一段能看懂的错误文本。
+  let started = false;
+  const startTimer = setTimeout(function () {
+    if (started) return;
+    started = true;
+    const last = err.split(/\r?\n/).filter(Boolean).pop() || '无输出';
+    try { proc.kill(); } catch (e) {}
+    sendText(res, 502, '取流失败：' + last.slice(0, 200) +
+      ' —— 会员/需登录的视频请点「下载」存到片库再看');
+  }, 12000);
+
+  proc.stdout.on('data', function (chunk) {
+    if (!started) {
+      started = true;
+      clearTimeout(startTimer);
+      res.writeHead(200, {
+        'Content-Type': 'video/mp4',
+        'Cache-Control': 'no-store',
+        'Accept-Ranges': 'none',
+        'X-Content-Type-Options': 'nosniff'
+      });
+    }
+    if (!res.write(chunk)) proc.stdout.pause();
   });
-  proc.stdout.pipe(res);
+  res.on('drain', function () { try { proc.stdout.resume(); } catch (e) {} });
 
   proc.on('error', function (e) {
+    clearTimeout(startTimer);
     console.warn('[dl] ffmpeg 启动失败: ' + e.message);
-    if (!res.headersSent) sendText(res, 500, 'ffmpeg error');
+    if (!started) { started = true; sendText(res, 500, 'ffmpeg 启动失败: ' + e.message); }
     else try { res.destroy(); } catch (_) {}
   });
 
   const stop = function () {
     if (aborted) return;
     aborted = true;
+    clearTimeout(startTimer);
     try { proc.kill(); } catch (e) {}
   };
   res.on('close', stop);
   req.on('aborted', stop);
 
   proc.on('close', function (code) {
+    clearTimeout(startTimer);
     if (code && !aborted) console.warn('[dl] ffmpeg 退出码 ' + code + ': ' + err.split(/\r?\n/).pop());
+    if (!started) { started = true; sendText(res, 502, '合并失败：' + (err.split(/\r?\n/).filter(Boolean).pop() || 'ffmpeg 无输出')); return; }
     try { res.end(); } catch (e) {}
   });
 }
@@ -1290,6 +1375,10 @@ function handleDownloadApi(req, res, u) {
   }
 
   if (sub === 'health') {
+    // 构建脚本会在 bin/.ytdlp-status 里留一句话（装成功 / 没装成功），
+    // 出问题时前端能把「构建阶段没下载到」和「服务器没装」区分开
+    let buildStatus = '';
+    try { buildStatus = fs.readFileSync(path.join(ROOT, 'bin', '.ytdlp-status'), 'utf8').trim().slice(0, 40); } catch (e) {}
     return sendJson(res, 200, {
       ok: !!DL.engine,
       detecting: DL.detecting,
@@ -1299,7 +1388,8 @@ function handleDownloadApi(req, res, u) {
       running: DL.running,
       queued: DL.queue.length,
       max: DL.maxRunning,
-      protected: !!DL.token
+      protected: !!DL.token,
+      buildStatus: buildStatus
     });
   }
 
