@@ -23,7 +23,7 @@
 <link rel="stylesheet" href="css/enhanced.css?v=20261211a">
 <link rel="stylesheet" href="css/announcement.css?v=20261211a">
 <!-- 手机端适配层：底部导航栏 + 移动端布局细化（必须最后加载） -->
-<link rel="stylesheet" href="css/mobile.css?v=20261217c">
+<link rel="stylesheet" href="css/mobile.css?v=20261217e">
 
 <!-- 依赖库加载器 -->
 <script src="js/lib-ready.js?v=1"></script>
@@ -101,11 +101,23 @@
   </div>
 
   <div id="view-results" class="view">
+    <div class="m-search-top" id="resultsSearchTop">
+      <div class="m-search-bar" role="button" tabindex="0" aria-label="搜索影片、演员、导演…">
+        <span class="m-search-ic">🔍</span>
+        <span class="m-search-ph">搜索影片、演员、导演…</span>
+      </div>
+    </div>
     <div class="result-meta" id="resultMeta"></div>
     <div id="resultBody"></div>
   </div>
 
   <div id="view-detail" class="view">
+    <div class="m-search-top" id="detailSearchTop">
+      <div class="m-search-bar" role="button" tabindex="0" aria-label="搜索影片、演员、导演…">
+        <span class="m-search-ic">🔍</span>
+        <span class="m-search-ph">搜索影片、演员、导演…</span>
+      </div>
+    </div>
     <div class="detail-actions">
       <button class="back-btn" onclick="goBack()">← 返回结果</button>
       <button class="back-btn" id="favBtn" onclick="toggleCurrentFavorite()">☆ 收藏</button>
@@ -790,7 +802,7 @@
 <script src="js/source-finder.js?v=1"></script>
 <script src="js/announcement.js?v=1"></script>
 <!-- 手机端底部导航与移动端交互（必须最后加载） -->
-<script src="js/mobile-nav.js?v=20261217c"></script>
+<script src="js/mobile-nav.js?v=20261217d"></script>
 <script>
 // PWA：仅 https / localhost 环境注册（file:// 打开不生效，静默跳过）
 if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){
