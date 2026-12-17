@@ -1,0 +1,393 @@
+/* =========================================================
+ *  澪鸢 · 手机端适配层（最后加载，只作用于 ≤720px 的窄屏设备）
+ *  1. 底部导航栏（首页 / 搜索 / 片库 / 我的 / 设置）
+ *  2. 顶栏精简（个人中心、设置入口收进底部导航）
+ *  3. 首页 Banner / 搜索结果 / 播放详情 / 个人中心 / 设置面板
+ *     全部按手机竖屏重排，圆角、间距、安全区与触摸热区统一
+ * ========================================================= */
+.bottom-nav{ display:none; }
+
+@media (max-width: 720px){
+  :root{ --bnav-h: 60px; }
+  html{ scroll-padding-bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px)); }
+
+  /* ---------- 顶部导航栏：只留 Logo + 搜索框 ---------- */
+  .top{
+    top: env(safe-area-inset-top, 0px);
+    padding: 9px 12px;
+    gap: 8px;
+  }
+  .top .icon-btn{ display: none; }           /* 个人中心 / 设置已移入底部导航 */
+  .top .brand{ flex: 0 0 auto; }
+  .top .search-wrap{ margin: 0; max-width: none; }
+
+  body .top .searchbar{ padding: 3px; }
+  body .top .searchbar input{
+    padding: 8px 12px;
+    font-size: 16px;                          /* 16px 避免 iOS 聚焦时自动放大页面 */
+  }
+  body .top .searchbar button{
+    padding: 8px 14px;
+    font-size: 13px;
+  }
+
+  /* ---------- 页面主体：底部让出导航栏高度 ---------- */
+  main{
+    padding: calc(var(--top-h) + 12px) 12px calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 26px);
+  }
+  body.on-home main{ padding: 0; }
+
+  /* =========================================================
+   *  底部导航栏
+   * ========================================================= */
+  .bottom-nav{
+    display: flex;
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    z-index: 150;
+    height: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px));
+    padding: 4px 6px calc(4px + env(safe-area-inset-bottom, 0px));
+    background: rgba(9, 12, 17, .93);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+    backdrop-filter: blur(20px) saturate(150%);
+    border-top: 1px solid rgba(255, 255, 255, .08);
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, .45);
+    box-sizing: border-box;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .bn-item{
+    flex: 1 1 0; min-width: 0;
+    position: relative;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 2px;
+    padding: 4px 2px 2px;
+    background: none; border: 0;
+    color: #7f8a9c;
+    font-family: inherit;
+    cursor: pointer;
+    transition: color .2s ease, transform .12s ease;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .bn-item .bn-ic{
+    width: 24px; height: 24px;
+    display: grid; place-items: center;
+    transition: transform .2s ease;
+  }
+  .bn-item svg{
+    width: 22px; height: 22px;
+    stroke: currentColor; fill: none;
+    stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round;
+  }
+  .bn-item .bn-label{
+    font-size: 10.5px; font-weight: 600; letter-spacing: .2px; line-height: 1.2;
+    white-space: nowrap;
+  }
+  .bn-item:active{ transform: scale(.94); }
+  .bn-item.active{ color: var(--brand); }
+  .bn-item.active .bn-ic{ transform: translateY(-1px); }
+  .bn-item.active::before{
+    content: '';
+    position: absolute; top: 0; left: 50%; transform: translateX(-50%);
+    width: 18px; height: 3px; border-radius: 999px;
+    background: linear-gradient(90deg, var(--brand), var(--brand2));
+    box-shadow: 0 0 10px rgba(0, 210, 106, .55);
+  }
+  #navUserIc img{
+    width: 24px; height: 24px; border-radius: 50%;
+    object-fit: cover; display: block;
+    border: 1.5px solid rgba(255, 255, 255, .22);
+  }
+  .bn-item.active #navUserIc img{ border-color: var(--brand); }
+  #navUserIc{ font-size: 17px; line-height: 1; overflow: hidden; border-radius: 50%; }
+
+  /* =========================================================
+   *  首页 Banner：整屏 + 底部海报条让开导航栏
+   * ========================================================= */
+  .home-banner{
+    height: 100vh; height: 100dvh;
+    margin-bottom: 0;
+    border-radius: 0;
+  }
+  .hb-slide{ background-position: center 22%; }
+  .hb-mask{
+    background:
+      linear-gradient(to top, rgba(6, 8, 12, .94) 0%, rgba(6, 8, 12, .62) 30%, rgba(6, 8, 12, .10) 60%, rgba(6, 8, 12, .30) 100%);
+  }
+  .hb-arrow{ display: none; }                  /* 手机端改为左右滑动切换 */
+  .hb-content{
+    left: 0; right: 0;
+    bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 134px);
+    padding: 0 18px;
+    max-width: none;
+  }
+  .hb-tags{ gap: 6px; margin-bottom: 10px; }
+  .hb-tags span{
+    font-size: 11px; padding: 4px 9px; border-radius: 7px;
+  }
+  .hb-title{
+    font-size: clamp(24px, 7vw, 34px);
+    letter-spacing: -.5px;
+    line-height: 1.18;
+    margin-bottom: 10px;
+  }
+  .hb-desc{
+    font-size: 13px; line-height: 1.65;
+    -webkit-line-clamp: 3;
+  }
+  .hb-thumbs{
+    left: 0; right: 0;
+    bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 10px);
+    padding: 4px 16px 8px;
+    gap: 10px;
+  }
+  .hb-thumb{
+    width: 78px; border-radius: 10px;
+    border-width: 1.5px;
+  }
+  .hb-thumb.on{ transform: translateY(-4px); }
+  .hb-thumb .ht-name{
+    font-size: 10.5px; padding: 12px 6px 5px;
+  }
+
+  /* 首页整屏都是画面：AI 悬浮球放在顶栏右下方的空白画面上，不遮挡标题和简介 */
+  body.on-home .ai-fab{
+    top: calc(var(--top-h) + env(safe-area-inset-top, 0px) + 10px);
+    bottom: auto;
+    right: 14px;
+    width: 44px; height: 44px;
+  }
+
+  /* =========================================================
+   *  搜索结果页
+   * ========================================================= */
+  .result-meta{ gap: 6px 8px; margin-bottom: 14px; font-size: 12.5px; }
+  .result-tool-btn{ padding: 5px 11px; font-size: 12px; }
+  .grid{
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px 9px;
+  }
+  .card{ transition: none; }
+  .card:hover{ transform: none; }
+  .card:active .poster{ transform: scale(.97); }
+  .poster{ transition: transform .15s ease; }
+  .card:hover .poster img{ transform: none; }
+  .card:hover .play-mask{ opacity: 0; }
+  .card-sub{ font-size: 10.5px; }
+
+  /* =========================================================
+   *  播放详情页：播放器满宽、信息紧凑
+   * ========================================================= */
+  .detail-actions{ gap: 7px; margin-bottom: 12px; }
+  .back-btn{ padding: 8px 12px; font-size: 12.5px; }
+  #view-profile .detail-actions{ display: none; }   /* 个人中心已是底部导航页，无需返回键 */
+  #view-detail .player-wrap{
+    margin-left: -12px; margin-right: -12px;
+    width: calc(100% + 24px);
+    border-radius: 0;
+    border-left: 0; border-right: 0;
+  }
+  .v-bottom{ padding: 18px 10px 8px; }
+  .v-row{
+    flex-wrap: wrap;
+    gap: 4px 2px;
+    font-size: 12px;
+  }
+  .v-btn{ width: 30px; height: 30px; }
+  .v-time{ font-size: 11.5px; margin: 0 4px; }
+  .v-txt{ padding: 5px 7px; font-size: 11.5px; }
+  .v-danmaku-row{ gap: 6px; }
+  .detail-info{ gap: 12px; margin-top: 14px; }
+  .detail-poster{ width: 94px; border-radius: 11px; }
+  .detail-text{ min-width: 0; flex: 1; }
+  .detail-text h1{ font-size: 17px; margin-bottom: 6px; }
+  .detail-text .meta{ font-size: 12px; line-height: 1.75; margin-bottom: 8px; }
+  .detail-text .desc{ font-size: 12.5px; line-height: 1.65; -webkit-line-clamp: 3; }
+  .line-tabs{
+    margin: 16px 0 10px;
+    gap: 6px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+  .line-tabs::-webkit-scrollbar{ display: none; }
+  .line-tab{ flex: 0 0 auto; padding: 8px 14px; font-size: 12.5px; }
+  .ep-grid{ grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); gap: 7px; }
+  .ep{ padding: 10px 4px; font-size: 12px; border-radius: 9px; }
+
+  /* =========================================================
+   *  个人中心（底部导航「我的 / 片库」）
+   * ========================================================= */
+  .pf-card{
+    padding: 16px;
+    gap: 12px;
+    border-radius: 16px;
+    margin-bottom: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .pf-avatar{ width: 62px; height: 62px; border-radius: 18px; font-size: 28px; }
+  .pf-avatar::after{ opacity: 1; width: 20px; height: 20px; font-size: 10px; }
+  .pf-main{ flex: 1; min-width: 0; }
+  .pf-name{ font-size: 18px; }
+  .pf-sub{ font-size: 11.5px; margin-top: 4px; }
+  .pf-btns{ width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .pf-btns button:only-child{ grid-column: 1 / -1; }
+  .pf-btns button{ padding: 10px 6px; font-size: 12.5px; text-align: center; }
+  .pf-stats{ gap: 8px; margin-bottom: 12px; }
+  .pf-stat{ padding: 13px 4px; border-radius: 12px; }
+  .pf-stat b{ font-size: 19px; }
+  .pf-stat span{ font-size: 11px; }
+  .pf-tabs{
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 3px;
+    padding: 3px;
+    margin-bottom: 14px;
+    border-radius: 12px;
+  }
+  .pf-tab{
+    padding: 9px 2px;
+    font-size: 11.5px;
+    border-radius: 9px;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .pf-bar{ gap: 8px; }
+  .pf-bar .mini-btn{ padding: 8px 12px !important; font-size: 12px; }
+
+  /* 从底部导航「片库」进入时：只展示离线内容，不再重复显示个人资料卡与统计 */
+  body.pf-offline .pf-card,
+  body.pf-offline .pf-stats{ display: none; }
+
+  /* =========================================================
+   *  设置面板：改为从底部弹出的整屏抽屉
+   * ========================================================= */
+  .panel{
+    top: auto; left: 0; right: 0; bottom: 0;
+    width: 100%; max-width: 100%;
+    height: 92vh; height: 92dvh;
+    padding: 18px 16px calc(26px + env(safe-area-inset-bottom, 0px));
+    border-left: 0;
+    border-top: 1px solid rgba(255, 255, 255, .10);
+    border-radius: 20px 20px 0 0;
+    transform: translateY(100%);
+    box-shadow: 0 -20px 60px rgba(0, 0, 0, .65);
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+  .panel::before{
+    content: '';
+    display: block;
+    width: 38px; height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .20);
+    margin: -6px auto 12px;
+  }
+  .panel.open{ transform: none; }
+  .panel-head{
+    position: sticky; top: -18px; z-index: 3;
+    margin: -4px -16px 12px;
+    padding: 12px 16px 8px;
+    background: #0f131b;
+  }
+  .panel-head h2{ font-size: 17px; }
+  .panel-close{ width: 34px; height: 34px; border-radius: 10px; font-size: 15px; }
+  .panel-tabs{
+    position: sticky; top: 46px; z-index: 2;
+    margin: 0 0 14px;
+    background: #141923;
+  }
+  .panel-tab{ padding: 10px 4px; font-size: 13px; }
+
+  /* =========================================================
+   *  弹窗统一为底部抽屉（公告保留居中弹窗样式之外的也统一）
+   * ========================================================= */
+  .clear-dialog,
+  .auth-dialog{
+    top: auto; left: 0; right: 0; bottom: 0;
+    width: 100%; max-width: 100%;
+    max-height: 90vh; max-height: 90dvh;
+    border-radius: 20px 20px 0 0;
+    border-left: 0; border-right: 0; border-bottom: 0;
+    transform: translateY(100%);
+  }
+  .clear-dialog.open,
+  .auth-dialog.open{ transform: none; }
+  .clear-head{ padding: 16px; }
+  .clear-head h2{ font-size: 16px; }
+  .clear-body{ padding: 14px 16px; }
+  .clear-foot{ padding: 12px 16px calc(14px + env(safe-area-inset-bottom, 0px)); }
+  .auth-head{ padding: 16px; }
+  .auth-body{ padding: 16px 16px calc(20px + env(safe-area-inset-bottom, 0px)); }
+  .clear-dialog .avatar-picker span{ width: 42px; height: 42px; font-size: 20px; }
+
+  /* WebView 预览：手机端全屏 */
+  .webview{
+    top: 0; left: 0;
+    width: 100vw; height: 100vh; height: 100dvh;
+    max-height: none;
+    border-radius: 0; border: 0;
+    transform: translateY(100%);
+  }
+  .webview.open{ transform: none; }
+  .wv-foot{ padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+
+  /* =========================================================
+   *  悬浮层：AI 助手 / Toast / 缓存条 全部抬到导航栏上方
+   * ========================================================= */
+  .ai-fab{
+    right: 14px;
+    bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 14px);
+    width: 50px; height: 50px;
+    z-index: 90;                               /* 弹窗/设置面板打开时不再浮在它们上面 */
+  }
+  .ai-panel{
+    left: 10px; right: 10px;
+    bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 10px);
+    max-height: calc(100vh - var(--bnav-h) - 78px);
+    max-height: calc(100dvh - var(--bnav-h) - 78px);
+    border-radius: 20px;
+    z-index: 190;
+  }
+  .toast{
+    bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 22px);
+  }
+  #cacheToast{
+    bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 14px);
+  }
+
+  /* 触屏设备去掉粘滞 hover 效果 */
+  .back-btn:hover,
+  .mini-btn:hover,
+  .ghost-btn:hover,
+  .panel-tools button:hover,
+  .share-actions button:hover{ transform: none; }
+}
+
+@media (max-width: 360px){
+  .grid{ grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 7px; }
+  .pf-tab{ font-size: 10.5px; padding: 9px 1px; }
+  .ep-grid{ grid-template-columns: repeat(auto-fill, minmax(66px, 1fr)); gap: 6px; }
+  .hb-thumb{ width: 70px; }
+  .hb-title{ font-size: 23px; }
+  .v-txt{ padding: 5px 5px; font-size: 11px; }
+}
+
+/* 横屏小高度（小屏手机横放）：Banner 内容收紧，避免标题和海报条打架 */
+@media (max-width: 720px) and (orientation: landscape) and (max-height: 520px){
+  body.on-home .hb-content{
+    right: 38vw;
+    bottom: calc(var(--bnav-h) + 62px);
+  }
+  body.on-home .hb-title{ font-size: 22px; margin-bottom: 6px; }
+  body.on-home .hb-desc{ -webkit-line-clamp: 2; font-size: 12px; }
+  body.on-home .hb-tags{ margin-bottom: 6px; }
+  body.on-home .hb-thumbs{
+    left: auto; width: 34vw;
+    bottom: calc(var(--bnav-h) + 8px);
+    padding: 4px 12px 6px;
+  }
+  body.on-home .hb-thumb{ width: 54px; }
+  body.on-home .hb-thumb .ht-name{ display: none; }
+}
