@@ -1,15 +1,15 @@
 /* =========================================================
- *  澪鸢 · 手机端底部导航与移动端交互
- *  - 底部 5 个入口：首页 / 搜索 / 片库 / 我的 / 设置
- *  - 个人中心与设置从顶栏分离：我的 = 账号·收藏·历史·搜索记录，片库 = 离线缓存
- *  - 自动跟随现有视图切换（showView / popstate / 面板开关）高亮当前 Tab
- *  - 首页 Banner 支持左右滑动切换
+ *  澪鸢 · 手机端底部导航与移动端交互（仅窄屏生效）
+ *  底部导航：首页 / 推荐 / 我的
+ *  - 首页：整屏轮播 Banner + 可拖动的 AI 悬浮球
+ *  - 推荐：精选片单列表
+ *  - 我的：个人中心（齿轮入口进入全屏设置页）
  * ========================================================= */
 (function(){
   'use strict';
 
-  var NAV_TABS = ['home', 'search', 'offline', 'profile', 'settings'];
-  var lastMainTab = 'home';   // detail 页沿用进入前的 Tab
+  var NAV_TABS = ['home', 'recommend', 'profile'];
+  var lastMainTab = 'home';
   var syncRaf = 0;
 
   function $(id){ return document.getElementById(id); }
@@ -38,20 +38,16 @@
 
   function computeTab(){
     var view = activeViewId();
-    if(isPanelOpen()) return 'settings';
     if(view === 'view-home') lastMainTab = 'home';
-    else if(view === 'view-results') lastMainTab = 'search';
-    else if(view === 'view-profile'){
-      lastMainTab = (currentPfTab() === 'offline') ? 'offline' : 'profile';
-    }
+    else if(view === 'view-recommend') lastMainTab = 'recommend';
+    else if(view === 'view-profile') lastMainTab = 'profile';
     return lastMainTab;
   }
 
   function syncNav(){
     syncRaf = 0;
-    var tab = computeTab();
-    paintTab(tab);
-    // 手机端「片库」独立成页：隐藏资料卡，只保留离线内容与切换条
+    paintTab(computeTab());
+    // 手机端「离线缓存」作为个人中心内的子标签：隐藏资料卡，只保留离线内容
     document.body.classList.toggle('pf-offline', activeViewId() === 'view-profile' && currentPfTab() === 'offline');
   }
   function scheduleSync(){
@@ -63,81 +59,78 @@
     if(isPanelOpen() && typeof togglePanel === 'function') togglePanel();
   }
 
-  function syncPfTabs(){
-    document.querySelectorAll('.pf-tab').forEach(function(el){
-      el.classList.toggle('active', el.dataset.tab === currentPfTab());
-    });
+  /* ==================== 推荐页 ==================== */
+  function slides(){
+    try{ return (typeof HERO_SLIDES !== 'undefined' && HERO_SLIDES.length) ? HERO_SLIDES : []; }
+    catch(e){ return []; }
   }
 
-  /* ---------- 底部导航入口 ---------- */
+  function renderRecommend(){
+    var box = $('rcList'); if(!box) return;
+    var list = slides();
+    if(!list.length){
+      box.innerHTML = '<div class="empty"><div class="big">🎬</div><h3>暂无推荐内容</h3><p>稍后再来看看吧</p></div>';
+      return;
+    }
+    box.innerHTML = list.map(function(s, i){
+      var pic = s.thumb || s.bg || '';
+      return '<article class="rc-card" data-i="' + i + '" onclick="openRecommend(' + i + ')">'
+        + '<div class="rc-thumb"><img src="' + esc(pic) + '" alt="" loading="lazy" onerror="this.parentElement.style.background=\'rgba(255,255,255,.06)\'"></div>'
+        + '<div class="rc-info">'
+        + '<div class="rc-title">' + esc(s.title || '') + '</div>'
+        + '<div class="rc-tags">' + (s.tags || []).map(function(t){ return '<span>' + esc(t) + '</span>'; }).join('') + '</div>'
+        + '<p class="rc-desc">' + esc(s.desc || '') + '</p>'
+        + '</div></article>';
+    }).join('');
+  }
+
+  // 点推荐卡片：先按片名搜索，首个结果直接进入播放（与首页 Banner 点击一致）
+  function openRecommend(i){
+    var list = slides();
+    var s = list[i]; if(!s) return;
+    if(typeof state === 'undefined'){ quickSearch(s.title); return; }
+    var onDone = function(){
+      window.removeEventListener('lingyuan:searchdone', onDone);
+      if(state.results && state.results.length && typeof openMovie === 'function'){
+        openMovie(state.results[0], {});
+      }
+    };
+    window.addEventListener('lingyuan:searchdone', onDone);
+    doSearch(s.title);
+  }
+  window.openRecommend = openRecommend;
+
+  /* ==================== 底部导航入口 ==================== */
   window.mobileNav = function(tab){
     if(NAV_TABS.indexOf(tab) < 0) return;
 
-    if(tab === 'settings'){
-      if(typeof togglePanel === 'function'){
-        togglePanel();
-        // 打开时强制同步一次，不等 MutationObserver
-        if(isPanelOpen()) lastMainTab = lastMainTab || 'home';
-        paintTab(isPanelOpen() ? 'settings' : computeTab());
-      }
-      return;
-    }
-
-    closePanelIfOpen();
-
     if(tab === 'home'){
+      closePanelIfOpen();
       if(typeof goHome === 'function') goHome();
       paintTab('home');
       return;
     }
 
-    if(tab === 'search'){
-      var view = activeViewId();
-      if(view === 'view-detail'){
-        if(typeof state !== 'undefined' && state.results && state.results.length){
-          showView('view-results', false);
-        }else{
-          goHome();
-        }
-      }else if(view !== 'view-home' && view !== 'view-results'){
-        goHome();
-      }
+    if(tab === 'recommend'){
+      closePanelIfOpen();
+      if(typeof showView === 'function') showView('view-recommend', false);
+      renderRecommend();
       try{ window.scrollTo(0, 0); }catch(e){}
-      // 聚焦顶部搜索框并展开搜索记录
-      setTimeout(function(){
-        var kw = $('kw');
-        if(kw){ try{ kw.focus({ preventScroll: true }); }catch(e){ kw.focus(); } }
-        if(typeof renderSearchDrop === 'function') renderSearchDrop();
-      }, 80);
-      scheduleSync();
-      return;
-    }
-
-    if(tab === 'offline'){
-      if(typeof openOfflineInProfile === 'function'){
-        openOfflineInProfile();
-      }else{
-        try{ pfTab = 'offline'; }catch(e){}
-        syncPfTabs();
-        openProfile();
-      }
-      paintTab('offline');
+      paintTab('recommend');
       return;
     }
 
     if(tab === 'profile'){
+      closePanelIfOpen();
       if(activeViewId() === 'view-profile'){
         if(currentPfTab() === 'offline'){
           if(typeof switchProfileTab === 'function') switchProfileTab('fav');
-          else { try{ pfTab = 'fav'; }catch(e){} syncPfTabs(); }
+          else { try{ pfTab = 'fav'; }catch(e){} }
         }else if(typeof renderProfile === 'function'){
           renderProfile();
         }
       }else{
-        if(currentPfTab() === 'offline'){
-          try{ pfTab = 'fav'; }catch(e){}
-          syncPfTabs();
-        }
+        if(currentPfTab() === 'offline'){ try{ pfTab = 'fav'; }catch(e){} }
         if(typeof openProfile === 'function') openProfile();
       }
       paintTab('profile');
@@ -145,7 +138,7 @@
     }
   };
 
-  /* ---------- 首页 Banner 左右滑动切换 ---------- */
+  /* ==================== 首页 Banner 左右滑动 ==================== */
   function initBannerSwipe(){
     var banner = $('homeBanner');
     if(!banner || banner.__swipeBound) return;
@@ -171,9 +164,101 @@
     }, { passive: true });
   }
 
-  /* ---------- 初始化与视图同步 ---------- */
+  /* ==================== AI 悬浮球：仅首页、可拖动、位置记忆 ==================== */
+  var FAB_KEY = 'lingyuan_fab_pos_v1';
+
+  function fabStored(){
+    try{ return JSON.parse(localStorage.getItem(FAB_KEY)); }catch(e){ return null; }
+  }
+  function fabSave(p){
+    try{ localStorage.setItem(FAB_KEY, JSON.stringify(p)); }catch(e){}
+  }
+  function clampFabPos(p){
+    var fab = $('aiFab'); if(!fab) return p;
+    var pad = 10, w = fab.offsetWidth || 50, h = fab.offsetHeight || 50;
+    var navH = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bnav-h')) || 60;
+    var x = Math.min(Math.max(p.x, pad), Math.max(pad, innerWidth - w - pad));
+    var y = Math.min(Math.max(p.y, Math.max(44, navH + pad)), Math.max(44, innerHeight - h - pad));
+    return { x: x, y: y };
+  }
+  function fabApply(p){
+    var fab = $('aiFab'); if(!fab || !p) return;
+    fab.style.left = p.x + 'px';
+    fab.style.top = p.y + 'px';
+    fab.style.right = 'auto';
+    fab.style.bottom = 'auto';
+  }
+  function fabRestore(){
+    var p = fabStored();
+    if(p && typeof p.x === 'number') fabApply(clampFabPos(p));
+  }
+
+  function initDraggableFab(){
+    var fab = $('aiFab');
+    if(!fab || fab.__dragBound) return;
+    fab.__dragBound = true;
+
+    var drag = null, suppressClick = false;
+
+    function isMobile(){
+      try{ return window.matchMedia('(max-width: 720px)').matches; }catch(e){ return true; }
+    }
+
+    fab.addEventListener('pointerdown', function(e){
+      if(!isMobile() || !document.body.classList.contains('on-home')) return;
+      var r = fab.getBoundingClientRect();
+      drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: r.left, oy: r.top, w: r.width, h: r.height, moved: false };
+      try{ fab.setPointerCapture(e.pointerId); }catch(err){}
+      e.preventDefault();
+    });
+
+    fab.addEventListener('pointermove', function(e){
+      if(!drag || e.pointerId !== drag.id) return;
+      var dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+      if(Math.abs(dx) > 4 || Math.abs(dy) > 4) drag.moved = true;
+      if(!drag.moved) return;
+      var pad = 10;
+      var x = Math.min(Math.max(drag.ox + dx, pad), Math.max(pad, innerWidth - drag.w - pad));
+      var y = Math.min(Math.max(drag.oy + dy, 44), Math.max(44, innerHeight - drag.h - pad));
+      fab.style.left = x + 'px';
+      fab.style.top = y + 'px';
+      fab.style.right = 'auto';
+      fab.style.bottom = 'auto';
+    });
+
+    fab.addEventListener('pointerup', function(e){
+      if(!drag || e.pointerId !== drag.id) return;
+      if(drag.moved){
+        fabSave(clampFabPos({ x: parseFloat(fab.style.left), y: parseFloat(fab.style.top) }));
+        suppressClick = true;
+        setTimeout(function(){ suppressClick = false; }, 150);
+      }
+      drag = null;
+    });
+
+    fab.addEventListener('pointercancel', function(){ drag = null; });
+
+    // 拖动结束后不要触发原本的点击展开
+    fab.addEventListener('click', function(e){
+      if(suppressClick){
+        e.stopPropagation();
+        e.preventDefault();
+        suppressClick = false;
+      }
+    }, true);
+
+    window.addEventListener('resize', function(){
+      var p = fabStored();
+      if(p && typeof p.x === 'number') fabApply(clampFabPos(p));
+    });
+  }
+
+  /* ==================== 初始化与视图同步 ==================== */
   function init(){
     initBannerSwipe();
+    initDraggableFab();
+    fabRestore();
+    renderRecommend();
     scheduleSync();
 
     if(typeof MutationObserver !== 'undefined'){
@@ -186,11 +271,7 @@
           return;
         }
       });
-      obs.observe(document.body, {
-        attributes: true,
-        attributeFilter: ['class'],
-        subtree: true
-      });
+      obs.observe(document.body, { attributes: true, attributeFilter: ['class'], subtree: true });
     }
 
     window.addEventListener('pageshow', scheduleSync);
