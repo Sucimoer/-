@@ -1190,7 +1190,7 @@ async function renderOfflineInProfile(box){
 
   if(!records.length){
     const emptyHtml = (typeof profileEmpty === 'function')
-      ? profileEmpty('📥', '还没有离线内容', '点右上角「🔗 链接下载」粘贴链接即可下载，播放影片时点剧集旁的 ⬇ 也能缓存本集')
+      ? profileEmpty('📥', '还没有离线内容', '点上方「🔗 链接下载」粘贴链接即可下载，播放影片时点剧集旁的 ⬇ 也能缓存本集')
       : '<div class="empty"><div class="big">📥</div><h3>还没有离线内容</h3><p>点右上角「🔗 链接下载」粘贴链接即可下载</p></div>';
     box.innerHTML = barHtml(0, '0 B') + emptyHtml;
     return;
