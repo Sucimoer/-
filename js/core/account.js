@@ -353,9 +353,16 @@ async function restoreSession(){
 
 function updateUserBtn(){
   const btn = document.getElementById('userBtn');
-  if(!btn) return;
-  btn.innerHTML = currentUser ? avatarInner(userAvatar()) : '👤';
-  btn.title = currentUser ? userName() : '个人中心';
+  if(btn){
+    btn.innerHTML = currentUser ? avatarInner(userAvatar()) : '👤';
+    btn.title = currentUser ? userName() : '个人中心';
+  }
+  // 手机端底部导航「我的」图标同步显示头像
+  const navIc = document.getElementById('navUserIc');
+  if(navIc){
+    if(!navIc.dataset.defaultHtml) navIc.dataset.defaultHtml = navIc.innerHTML;
+    navIc.innerHTML = currentUser ? avatarInner(userAvatar()) : navIc.dataset.defaultHtml;
+  }
 }
 
 function normalizeSearchEntry(x){
