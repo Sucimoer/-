@@ -8,6 +8,7 @@
  * ========================================================= */
 .bottom-nav{ display:none; }
 .pf-settings-gear{ display:none; }   /* 齿轮入口仅手机端在「我的」页面右上角显示 */
+.m-search-top{ display:none; }          /* 结果/详情页顶部搜索入口，仅手机端显示 */
 
 @media (max-width: 720px){
   :root{ --bnav-h: 60px; }
@@ -24,6 +25,23 @@
   .top .search-wrap{ margin: 0; max-width: none; }
   body:not(.on-home) .top{ display: none; }
   body:not(.on-home) main{ padding-top: calc(env(safe-area-inset-top, 0px) + 12px); }
+
+  /* 首页：搜索框整体下移，与顶部留出呼吸间距（仅手机端） */
+  body.on-home .top{ padding-top: calc(env(safe-area-inset-top, 0px) + 16px); }
+
+  /* 结果页 / 详情页顶部搜索入口：点击进入独立搜索页 */
+  .m-search-top{ display: block; margin: 0 0 12px; }
+  .m-search-bar{
+    display: flex; align-items: center; gap: 8px;
+    background: rgba(10, 14, 20, .55);
+    border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 14px; padding: 11px 13px;
+    color: var(--muted, #8b98ab); font-size: 14px;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  .m-search-bar:active{ background: rgba(255, 255, 255, .08); }
+  .m-search-ic{ font-size: 15px; line-height: 1; }
+  .m-search-ph{ flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
   body.on-home .top .searchbar{ padding: 3px; }
   body.on-home .top .searchbar input{
