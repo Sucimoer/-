@@ -13,6 +13,11 @@
   var syncRaf = 0;
 
   function $(id){ return document.getElementById(id); }
+  function esc(s){
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
   function getNav(){ return $('bottomNav'); }
   function isPanelOpen(){
     var p = $('panel');
@@ -41,6 +46,7 @@
     if(view === 'view-home') lastMainTab = 'home';
     else if(view === 'view-recommend') lastMainTab = 'recommend';
     else if(view === 'view-profile') lastMainTab = 'profile';
+    // 独立搜索页归属首页 Tab，不单独占用导航高亮
     return lastMainTab;
   }
 
@@ -253,10 +259,93 @@
     });
   }
 
+  /* ==================== 手机端独立搜索页 ==================== */
+  function isMobile(){
+    try{ return window.matchMedia('(max-width: 720px)').matches; }catch(e){ return true; }
+  }
+
+  function renderSearchHistoryChips(){
+    var box = $('svHistory'); if(!box) return;
+    var section = $('svHistorySection');
+    var list = (typeof getSearches === 'function') ? getSearches() : [];
+    if(!list.length){
+      if(section) section.style.display = 'none';
+      box.innerHTML = '<div class="sv-empty">暂无搜索历史</div>';
+      return;
+    }
+    if(section) section.style.display = '';
+    box.innerHTML = list.map(function(s, i){
+      return '<button class="sv-chip" type="button" data-kw="' + esc(s.kw) + '">' + esc(s.kw) + '</button>';
+    }).join('');
+    box.querySelectorAll('.sv-chip').forEach(function(el){
+      el.addEventListener('click', function(){
+        if(typeof quickSearch === 'function') quickSearch(el.dataset.kw);
+      });
+    });
+  }
+
+  function openSearchPage(){
+    if(!isMobile()) return;
+    var sv = $('svKw');
+    var homeKw = $('kw');
+    if(sv) sv.value = (homeKw && homeKw.value) || '';
+    renderSearchHistoryChips();
+    if(typeof hideSearchDrop === 'function') hideSearchDrop();
+    if(typeof showView === 'function') showView('view-search', false);
+    setTimeout(function(){
+      if(sv){ try{ sv.focus({ preventScroll: true }); }catch(e){ sv.focus(); } }
+    }, 120);
+  }
+
+  window.doSearchFromSearchPage = function(){
+    var sv = $('svKw'); if(!sv) return;
+    var homeKw = $('kw');
+    if(homeKw) homeKw.value = sv.value;
+    if(typeof doSearch === 'function') doSearch(sv.value);
+  };
+
+  window.searchPageBack = function(){
+    if(typeof state !== 'undefined' && state.results && state.results.length){
+      if(typeof showView === 'function') showView('view-results', false);
+    }else if(typeof goHome === 'function'){
+      goHome();
+    }
+  };
+
+  window.clearSearchesFromPage = function(){
+    if(typeof clearSearches === 'function') clearSearches();
+    renderSearchHistoryChips();
+  };
+
+  function initSearchPage(){
+    var kw = $('kw');
+    var homeBtn = $('btnSearch');
+    // 手机端点击首页搜索框：进入独立搜索页，不再弹下拉浮层
+    if(kw){
+      kw.addEventListener('focus', function(){ if(isMobile()) openSearchPage(); });
+      kw.addEventListener('click', function(){ if(isMobile()) openSearchPage(); });
+    }
+    // 首页「搜索」按钮：手机端先进入搜索页，桌面端保留原行为
+    if(homeBtn){
+      var orig = homeBtn.onclick;
+      homeBtn.onclick = function(e){
+        if(isMobile()){ e.preventDefault(); openSearchPage(); }
+        else if(typeof orig === 'function') orig.call(homeBtn, e);
+      };
+    }
+    var sv = $('svKw');
+    if(sv){
+      sv.addEventListener('keydown', function(e){
+        if(e.key === 'Enter'){ if(typeof hideSearchDrop === 'function') hideSearchDrop(); doSearchFromSearchPage(); }
+      });
+    }
+  }
+
   /* ==================== 初始化与视图同步 ==================== */
   function init(){
     initBannerSwipe();
     initDraggableFab();
+    initSearchPage();
     fabRestore();
     renderRecommend();
     scheduleSync();
