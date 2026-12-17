@@ -23,7 +23,7 @@
 <link rel="stylesheet" href="css/enhanced.css?v=20261211a">
 <link rel="stylesheet" href="css/announcement.css?v=20261211a">
 <!-- 手机端适配层：底部导航栏 + 移动端布局细化（必须最后加载） -->
-<link rel="stylesheet" href="css/mobile.css?v=20261217b">
+<link rel="stylesheet" href="css/mobile.css?v=20261217c">
 
 <!-- 依赖库加载器 -->
 <script src="js/lib-ready.js?v=1"></script>
@@ -80,6 +80,24 @@
       <p class="rc-sub">精选热门片单，点卡片即可搜索播放</p>
     </div>
     <div class="rc-list" id="rcList"></div>
+  </div>
+
+  <!-- 手机端独立搜索页：搜索框 + 搜索历史标签流（桌面端不使用此视图） -->
+  <div id="view-search" class="view">
+    <div class="sv-bar">
+      <button class="sv-back" type="button" onclick="searchPageBack()" aria-label="返回">←</button>
+      <div class="sv-searchbar">
+        <input id="svKw" type="text" placeholder="搜索影片、演员、导演…" autocomplete="off">
+        <button id="svBtnSearch" type="button" onclick="doSearchFromSearchPage()">搜索</button>
+      </div>
+    </div>
+    <div class="sv-section" id="svHistorySection">
+      <div class="sv-head">
+        <h2>搜索历史</h2>
+        <button class="sv-clear" type="button" onclick="clearSearchesFromPage()" aria-label="清空搜索历史">🗑</button>
+      </div>
+      <div class="sv-chips" id="svHistory"></div>
+    </div>
   </div>
 
   <div id="view-results" class="view">
@@ -772,7 +790,7 @@
 <script src="js/source-finder.js?v=1"></script>
 <script src="js/announcement.js?v=1"></script>
 <!-- 手机端底部导航与移动端交互（必须最后加载） -->
-<script src="js/mobile-nav.js?v=20261217a"></script>
+<script src="js/mobile-nav.js?v=20261217c"></script>
 <script>
 // PWA：仅 https / localhost 环境注册（file:// 打开不生效，静默跳过）
 if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){
