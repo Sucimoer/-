@@ -13,7 +13,7 @@
   :root{ --bnav-h: 60px; }
   html{ scroll-padding-bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px)); }
 
-  /* ---------- 顶栏：仅首页保留搜索框，其他页面只留 Logo ---------- */
+  /* ---------- 顶栏：仅首页保留搜索框；其他页面整栏收起，内容顶格 ---------- */
   .top{
     top: env(safe-area-inset-top, 0px);
     padding: 9px 12px;
@@ -22,7 +22,8 @@
   .top .icon-btn{ display: none; }
   .top .brand{ flex: 0 0 auto; }
   .top .search-wrap{ margin: 0; max-width: none; }
-  body:not(.on-home) .top .search-wrap{ display: none; }
+  body:not(.on-home) .top{ display: none; }
+  body:not(.on-home) main{ padding-top: calc(env(safe-area-inset-top, 0px) + 12px); }
 
   body.on-home .top .searchbar{ padding: 3px; }
   body.on-home .top .searchbar input{
@@ -156,7 +157,6 @@
     border-radius: 0;
   }
   .hb-slide{
-    background-position: center 28%;
     background-size: cover;
     background-repeat: no-repeat;
     filter: brightness(1.03) saturate(1.06);
@@ -307,9 +307,10 @@
   .pf-bar{ gap: 8px; }
   .pf-bar .mini-btn{ padding: 8px 12px !important; font-size: 12px; }
 
-  /* 个人中心内的离线缓存子标签：只展示离线内容，不再重复显示资料卡与统计 */
+  /* 个人中心内的离线缓存子标签：只展示离线内容，不再重复显示资料卡与统计；齿轮一并隐藏，避免压住标签条 */
   body.pf-offline .pf-card,
-  body.pf-offline .pf-stats{ display: none; }
+  body.pf-offline .pf-stats,
+  body.pf-offline .pf-settings-gear{ display: none; }
 
   /* =========================================================
    *  设置：全屏独立页面（不再是悬浮抽屉）
