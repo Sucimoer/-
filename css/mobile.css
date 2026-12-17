@@ -1,32 +1,35 @@
 /* =========================================================
  *  澪鸢 · 手机端适配层（最后加载，只作用于 ≤720px 的窄屏设备）
- *  1. 底部导航栏（首页 / 搜索 / 片库 / 我的 / 设置）
- *  2. 顶栏精简（个人中心、设置入口收进底部导航）
- *  3. 首页 Banner / 搜索结果 / 播放详情 / 个人中心 / 设置面板
- *     全部按手机竖屏重排，圆角、间距、安全区与触摸热区统一
+ *  1. 底部导航：首页 / 推荐 / 我的
+ *  2. 搜索框仅首页显示；设置从「我的」右上角齿轮进入，全屏独立页面
+ *  3. AI 悬浮球仅首页出现，可自由拖动并记忆位置
+ *  4. 推荐 / 结果 / 详情 / 个人中心 / 设置 / 弹窗 全部按手机竖屏重排
+ *  电脑端不加载本层任何样式，保持原样
  * ========================================================= */
 .bottom-nav{ display:none; }
+.pf-settings-gear{ display:none; }   /* 齿轮入口仅手机端在「我的」页面右上角显示 */
 
 @media (max-width: 720px){
   :root{ --bnav-h: 60px; }
   html{ scroll-padding-bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px)); }
 
-  /* ---------- 顶部导航栏：只留 Logo + 搜索框 ---------- */
+  /* ---------- 顶栏：仅首页保留搜索框，其他页面只留 Logo ---------- */
   .top{
     top: env(safe-area-inset-top, 0px);
     padding: 9px 12px;
     gap: 8px;
   }
-  .top .icon-btn{ display: none; }           /* 个人中心 / 设置已移入底部导航 */
+  .top .icon-btn{ display: none; }
   .top .brand{ flex: 0 0 auto; }
   .top .search-wrap{ margin: 0; max-width: none; }
+  body:not(.on-home) .top .search-wrap{ display: none; }
 
-  body .top .searchbar{ padding: 3px; }
-  body .top .searchbar input{
+  body.on-home .top .searchbar{ padding: 3px; }
+  body.on-home .top .searchbar input{
     padding: 8px 12px;
     font-size: 16px;                          /* 16px 避免 iOS 聚焦时自动放大页面 */
   }
-  body .top .searchbar button{
+  body.on-home .top .searchbar button{
     padding: 8px 14px;
     font-size: 13px;
   }
@@ -38,7 +41,7 @@
   body.on-home main{ padding: 0; }
 
   /* =========================================================
-   *  底部导航栏
+   *  底部导航栏：首页 / 推荐 / 我的
    * ========================================================= */
   .bottom-nav{
     display: flex;
@@ -79,6 +82,7 @@
     stroke: currentColor; fill: none;
     stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round;
   }
+  .bn-item[data-tab="recommend"] .bn-ic svg{ fill: currentColor; stroke: none; }
   .bn-item .bn-label{
     font-size: 10.5px; font-weight: 600; letter-spacing: .2px; line-height: 1.2;
     white-space: nowrap;
@@ -102,14 +106,61 @@
   #navUserIc{ font-size: 17px; line-height: 1; overflow: hidden; border-radius: 50%; }
 
   /* =========================================================
-   *  首页 Banner：整屏 + 底部海报条让开导航栏
+   *  推荐页：精选片单列表
+   * ========================================================= */
+  .rc-head{ padding: 6px 2px 14px; }
+  .rc-head h1{ font-size: 22px; font-weight: 800; letter-spacing: -.3px; }
+  .rc-sub{ font-size: 12.5px; color: var(--muted); margin-top: 5px; }
+  .rc-list{ display: flex; flex-direction: column; gap: 14px; }
+  .rc-card{
+    display: flex; gap: 13px;
+    padding: 12px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid var(--line);
+    cursor: pointer;
+    transition: transform .15s ease, background .15s ease;
+  }
+  .rc-card:active{ transform: scale(.98); background: rgba(0, 210, 106, .06); }
+  .rc-thumb{
+    flex: 0 0 96px; width: 96px;
+    aspect-ratio: 3 / 4;
+    border-radius: 12px; overflow: hidden;
+    background: #1a2130;
+  }
+  .rc-thumb img{ width: 100%; height: 100%; object-fit: cover; display: block; }
+  .rc-info{ flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  .rc-title{
+    font-size: 15.5px; font-weight: 700; line-height: 1.3;
+    overflow: hidden; text-overflow: ellipsis;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  }
+  .rc-tags{ display: flex; gap: 6px; flex-wrap: wrap; }
+  .rc-tags span{
+    font-size: 10.5px; color: var(--brand);
+    background: rgba(0, 210, 106, .10);
+    border: 1px solid rgba(0, 210, 106, .25);
+    padding: 2px 8px; border-radius: 6px;
+  }
+  .rc-desc{
+    font-size: 12px; color: var(--muted); line-height: 1.6;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+
+  /* =========================================================
+   *  首页 Banner：整屏 + 底部海报条让开导航栏，画面按竖屏优化裁切
    * ========================================================= */
   .home-banner{
     height: 100vh; height: 100dvh;
     margin-bottom: 0;
     border-radius: 0;
   }
-  .hb-slide{ background-position: center 22%; }
+  .hb-slide{
+    background-position: center 28%;
+    background-size: cover;
+    background-repeat: no-repeat;
+    filter: brightness(1.03) saturate(1.06);
+  }
   .hb-mask{
     background:
       linear-gradient(to top, rgba(6, 8, 12, .94) 0%, rgba(6, 8, 12, .62) 30%, rgba(6, 8, 12, .10) 60%, rgba(6, 8, 12, .30) 100%);
@@ -122,40 +173,43 @@
     max-width: none;
   }
   .hb-tags{ gap: 6px; margin-bottom: 10px; }
-  .hb-tags span{
-    font-size: 11px; padding: 4px 9px; border-radius: 7px;
-  }
+  .hb-tags span{ font-size: 11px; padding: 4px 9px; border-radius: 7px; }
   .hb-title{
     font-size: clamp(24px, 7vw, 34px);
     letter-spacing: -.5px;
     line-height: 1.18;
     margin-bottom: 10px;
   }
-  .hb-desc{
-    font-size: 13px; line-height: 1.65;
-    -webkit-line-clamp: 3;
-  }
+  .hb-desc{ font-size: 13px; line-height: 1.65; -webkit-line-clamp: 3; }
   .hb-thumbs{
     left: 0; right: 0;
     bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 10px);
     padding: 4px 16px 8px;
+    padding-right: 76px;                      /* 给右下角 AI 悬浮球让出位置 */
     gap: 10px;
   }
-  .hb-thumb{
-    width: 78px; border-radius: 10px;
-    border-width: 1.5px;
-  }
+  .hb-thumb{ width: 78px; border-radius: 10px; border-width: 1.5px; }
   .hb-thumb.on{ transform: translateY(-4px); }
-  .hb-thumb .ht-name{
-    font-size: 10.5px; padding: 12px 6px 5px;
-  }
+  .hb-thumb .ht-name{ font-size: 10.5px; padding: 12px 6px 5px; }
 
-  /* 首页整屏都是画面：AI 悬浮球放在顶栏右下方的空白画面上，不遮挡标题和简介 */
+  /* AI 悬浮球：只有首页显示，固定在导航栏上方右下角，可在页面内自由拖动 */
+  .ai-fab{ display: none; }
   body.on-home .ai-fab{
-    top: calc(var(--top-h) + env(safe-area-inset-top, 0px) + 10px);
-    bottom: auto;
+    display: grid;
     right: 14px;
-    width: 44px; height: 44px;
+    bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 14px);
+    width: 50px; height: 50px;
+    z-index: 90;
+    touch-action: none;                       /* 拖动时不跟随页面滚动 */
+  }
+  body:not(.on-home) .ai-panel{ display: none !important; }
+  .ai-panel{
+    left: 10px; right: 10px;
+    bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 10px);
+    max-height: calc(100vh - var(--bnav-h) - 78px);
+    max-height: calc(100dvh - var(--bnav-h) - 78px);
+    border-radius: 20px;
+    z-index: 190;
   }
 
   /* =========================================================
@@ -163,10 +217,7 @@
    * ========================================================= */
   .result-meta{ gap: 6px 8px; margin-bottom: 14px; font-size: 12.5px; }
   .result-tool-btn{ padding: 5px 11px; font-size: 12px; }
-  .grid{
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 14px 9px;
-  }
+  .grid{ grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 9px; }
   .card{ transition: none; }
   .card:hover{ transform: none; }
   .card:active .poster{ transform: scale(.97); }
@@ -180,7 +231,7 @@
    * ========================================================= */
   .detail-actions{ gap: 7px; margin-bottom: 12px; }
   .back-btn{ padding: 8px 12px; font-size: 12.5px; }
-  #view-profile .detail-actions{ display: none; }   /* 个人中心已是底部导航页，无需返回键 */
+  #view-profile .detail-actions{ display: none; }
   #view-detail .player-wrap{
     margin-left: -12px; margin-right: -12px;
     width: calc(100% + 24px);
@@ -188,11 +239,7 @@
     border-left: 0; border-right: 0;
   }
   .v-bottom{ padding: 18px 10px 8px; }
-  .v-row{
-    flex-wrap: wrap;
-    gap: 4px 2px;
-    font-size: 12px;
-  }
+  .v-row{ flex-wrap: wrap; gap: 4px 2px; font-size: 12px; }
   .v-btn{ width: 30px; height: 30px; }
   .v-time{ font-size: 11.5px; margin: 0 4px; }
   .v-txt{ padding: 5px 7px; font-size: 11.5px; }
@@ -217,16 +264,26 @@
   .ep{ padding: 10px 4px; font-size: 12px; border-radius: 9px; }
 
   /* =========================================================
-   *  个人中心（底部导航「我的 / 片库」）
+   *  个人中心（底部导航「我的」）
+   *  右上角齿轮：点击进入全屏设置页
    * ========================================================= */
-  .pf-card{
-    padding: 16px;
-    gap: 12px;
-    border-radius: 16px;
-    margin-bottom: 12px;
-    align-items: center;
-    flex-wrap: wrap;
+  #view-profile{ position: relative; }
+  .pf-settings-gear{
+    display: grid;
+    position: absolute; top: 14px; right: 12px;
+    width: 38px; height: 38px;
+    place-items: center;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, .05);
+    border-radius: 11px;
+    color: var(--muted);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
   }
+  .pf-settings-gear svg{ width: 21px; height: 21px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .pf-settings-gear:active{ color: var(--brand); background: rgba(0, 210, 106, .08); }
+
+  .pf-card{ padding: 16px; gap: 12px; border-radius: 16px; margin-bottom: 12px; align-items: center; flex-wrap: wrap; }
   .pf-avatar{ width: 62px; height: 62px; border-radius: 18px; font-size: 28px; }
   .pf-avatar::after{ opacity: 1; width: 20px; height: 20px; font-size: 10px; }
   .pf-main{ flex: 1; min-width: 0; }
@@ -242,53 +299,41 @@
   .pf-tabs{
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 3px;
-    padding: 3px;
+    gap: 3px; padding: 3px;
     margin-bottom: 14px;
     border-radius: 12px;
   }
-  .pf-tab{
-    padding: 9px 2px;
-    font-size: 11.5px;
-    border-radius: 9px;
-    overflow: hidden; text-overflow: ellipsis;
-  }
+  .pf-tab{ padding: 9px 2px; font-size: 11.5px; border-radius: 9px; overflow: hidden; text-overflow: ellipsis; }
   .pf-bar{ gap: 8px; }
   .pf-bar .mini-btn{ padding: 8px 12px !important; font-size: 12px; }
 
-  /* 从底部导航「片库」进入时：只展示离线内容，不再重复显示个人资料卡与统计 */
+  /* 个人中心内的离线缓存子标签：只展示离线内容，不再重复显示资料卡与统计 */
   body.pf-offline .pf-card,
   body.pf-offline .pf-stats{ display: none; }
 
   /* =========================================================
-   *  设置面板：改为从底部弹出的整屏抽屉
+   *  设置：全屏独立页面（不再是悬浮抽屉）
    * ========================================================= */
+  .panel-mask{ display: none !important; }
   .panel{
-    top: auto; left: 0; right: 0; bottom: 0;
+    top: 0; left: 0; right: 0; bottom: 0;
     width: 100%; max-width: 100%;
-    height: 92vh; height: 92dvh;
-    padding: 18px 16px calc(26px + env(safe-area-inset-bottom, 0px));
-    border-left: 0;
-    border-top: 1px solid rgba(255, 255, 255, .10);
-    border-radius: 20px 20px 0 0;
-    transform: translateY(100%);
-    box-shadow: 0 -20px 60px rgba(0, 0, 0, .65);
+    height: 100vh; height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border-left: 0; border-top: 0;
+    transform: translateX(100%);
+    padding: calc(16px + env(safe-area-inset-top, 0px)) 16px calc(20px + env(safe-area-inset-bottom, 0px));
+    box-shadow: none;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
   }
-  .panel::before{
-    content: '';
-    display: block;
-    width: 38px; height: 4px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, .20);
-    margin: -6px auto 12px;
-  }
+  .panel::before{ display: none; }
   .panel.open{ transform: none; }
   .panel-head{
-    position: sticky; top: -18px; z-index: 3;
-    margin: -4px -16px 12px;
-    padding: 12px 16px 8px;
+    position: sticky; top: 0; z-index: 3;
+    margin: 0 -16px 12px;
+    padding: 12px 16px 10px;
     background: #0f131b;
   }
   .panel-head h2{ font-size: 17px; }
@@ -301,7 +346,7 @@
   .panel-tab{ padding: 10px 4px; font-size: 13px; }
 
   /* =========================================================
-   *  弹窗统一为底部抽屉（公告保留居中弹窗样式之外的也统一）
+   *  登录 / 清理等弹窗：底部抽屉
    * ========================================================= */
   .clear-dialog,
   .auth-dialog{
@@ -333,29 +378,9 @@
   .webview.open{ transform: none; }
   .wv-foot{ padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
 
-  /* =========================================================
-   *  悬浮层：AI 助手 / Toast / 缓存条 全部抬到导航栏上方
-   * ========================================================= */
-  .ai-fab{
-    right: 14px;
-    bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 14px);
-    width: 50px; height: 50px;
-    z-index: 90;                               /* 弹窗/设置面板打开时不再浮在它们上面 */
-  }
-  .ai-panel{
-    left: 10px; right: 10px;
-    bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 10px);
-    max-height: calc(100vh - var(--bnav-h) - 78px);
-    max-height: calc(100dvh - var(--bnav-h) - 78px);
-    border-radius: 20px;
-    z-index: 190;
-  }
-  .toast{
-    bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 22px);
-  }
-  #cacheToast{
-    bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 14px);
-  }
+  /* Toast / 缓存进度条：抬到导航栏上方 */
+  .toast{ bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 22px); }
+  #cacheToast{ bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 14px); }
 
   /* 触屏设备去掉粘滞 hover 效果 */
   .back-btn:hover,
@@ -372,6 +397,7 @@
   .hb-thumb{ width: 70px; }
   .hb-title{ font-size: 23px; }
   .v-txt{ padding: 5px 5px; font-size: 11px; }
+  .rc-thumb{ flex: 0 0 84px; width: 84px; }
 }
 
 /* 横屏小高度（小屏手机横放）：Banner 内容收紧，避免标题和海报条打架 */
