@@ -339,6 +339,14 @@
         if(e.key === 'Enter'){ if(typeof hideSearchDrop === 'function') hideSearchDrop(); doSearchFromSearchPage(); }
       });
     }
+    // 结果页 / 详情页顶部搜索入口：点击进入独立搜索页
+    ['resultsSearchTop', 'detailSearchTop'].forEach(function(id){
+      var top = $(id); if(!top) return;
+      var bar = top.querySelector('.m-search-bar') || top;
+      var opener = function(){ openSearchPage(); };
+      bar.addEventListener('click', opener);
+      bar.addEventListener('keydown', function(e){ if(e.key === 'Enter') opener(); });
+    });
   }
 
   /* ==================== 初始化与视图同步 ==================== */
