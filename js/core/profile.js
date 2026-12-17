@@ -1256,21 +1256,24 @@ const HERO_SLIDES = [
     tags: ['奇幻', '智斗', '架空', '穿越', '9.9分'],
     desc: '尼特族又闭门不出，但是在网络上甚至被当作都市传说口耳相传的天才玩家兄妹·空和白。将世界称为“垃圾游戏”的这两个人某一天被自称“神”的少年召唤到了异世界。那里是被神明禁止了战争，“一切交由游戏来决定”的世界——没错，就连国境线也是一样。被其他种族逼入绝境，只剩下最后一座都市的‘人类种<Imanity>’。空和白，两名废人兄妹到底能否在异世界成为‘人类的救世主’？——“那么，让我们开始游戏吧！”',
     bg: 'picture/游戏人生.webp',
-    thumb: 'picture/游戏人生-thumb.webp'
+    thumb: 'picture/游戏人生-thumb.webp',
+    pos: '22% center'
   },
   {
     title: '约会大作战',
     tags: ['动画', '热血', '9.9分'],
     desc: '故事是讲述一名普通的高中二年级生五河士道，突然在某一天遇上了一场大爆炸，而在这场大爆炸之中竟然出现一名身穿盔甲手持大剑的神秘美少女。原来这名少女的真正身份是“精灵”，是会给世界带来毁灭性灾难的存在，她的再次出现，将会给地球带来毁灭性的未来！然而主人公士道却有方法阻止世界毁灭，这个唯一能够阻止世界毁灭的方法就是——要与她约会！',
     bg: 'picture/约会大作战.webp',
-    thumb: 'picture/约会大作战-thumb.webp'
+    thumb: 'picture/约会大作战-thumb.webp',
+    pos: '52% center'
   },
   {
     title: '埃罗芒阿老师',
     tags: ['轻小说改', '动画', '搞笑', '恋爱', '9.9分'],
     desc: '高中生兼小说作家的“和泉正宗”（笔名：和泉征宗）有个家里蹲的妹妹“和泉纱雾”。一年前才成为家人的她，却完全不走出居室，并也用力踩踏地板，要我帮她准备食物。为了这段称不上“兄妹”的关系，正宗得想个办法让她自己走出居室才行，因为两人已是目前仅存能相依为命的“家人”……至于正宗的搭挡插画家“煽情漫画老师”，是个能够画出非常棒煽情图的可靠伙伴。虽然双方并没见过面，但我一直很感谢他！只是在某一天，正宗突然发现到一个冲击事实，那就是“煽情漫画老师”其实就是纱雾！？',
     bg: 'picture/埃罗芒阿老师.webp',
-    thumb: 'picture/埃罗芒阿老师-thumb.webp'
+    thumb: 'picture/埃罗芒阿老师-thumb.webp',
+    pos: '50% center'
   }
  ];
 
@@ -1288,15 +1291,17 @@ function initHomeBanner(){
   // （三张 1920×1080 图一起下载会让首屏多出 2MB，改为按需加载后首屏只下一次）
   stage.innerHTML = HERO_SLIDES.map((s, i) =>
     i === 0
-      ? `<div class="hb-slide on" style="background-image:url('${s.bg}')"></div>`
-      : `<div class="hb-slide" data-bg="${esc(s.bg)}"></div>`
+      ? `<div class="hb-slide on" style="background-image:url('${s.bg}');background-position:${s.pos || 'center'}"></div>`
+      : `<div class="hb-slide" data-bg="${esc(s.bg)}" data-pos="${esc(s.pos || 'center')}"></div>`
   ).join('');
 
   function applySlideBg(i){
     const el = stage.querySelectorAll('.hb-slide')[i];
     if(el && el.dataset.bg){
       el.style.backgroundImage = "url('" + el.dataset.bg + "')";
+      if(el.dataset.pos) el.style.backgroundPosition = el.dataset.pos;
       el.removeAttribute('data-bg');
+      el.removeAttribute('data-pos');
     }
   }
   // 提前把「下一张」解码好，切换时不会出现空白闪一下
