@@ -14,19 +14,10 @@
 
 ---
 
-## 界面预览
+## 首页展示
 
-首页轮播（桌面端）
 
-![首页](picture/preview-home.webp)
-
-设置面板 · 数据源管理
-
-![设置](picture/preview-settings.webp)
-
-移动端（底部导航 + 全屏竖版 Banner）
-
-<img src="picture/preview-mobile.webp" width="320" alt="移动端首页">
+<img src="picture/游戏人生.webp" width="32%" alt="NO GAME NO LIFE 游戏人生">
 
 ---
 
@@ -101,7 +92,7 @@
 │   ├── mobile-nav.js       # 移动端底部导航
 │   ├── lib-ready.js        # 依赖库加载器
 │   └── vendor/hls.min.js   # HLS.js
-└── picture/                # Logo、图标、首页推荐海报、预览图
+└── picture/                # 站标、AI 头像、轮播海报与缩略图、PWA 图标
 ```
 
 ---
