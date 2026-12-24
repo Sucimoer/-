@@ -18,15 +18,17 @@
 <link rel="dns-prefetch" href="https://cdn.staticfile.org">
 
 <!-- 引入 CSS 样式 -->
-<link rel="stylesheet" href="css/style.css?v=20261217a">
-<link rel="stylesheet" href="css/ai.css?v=20261211a">
-<link rel="stylesheet" href="css/enhanced.css?v=20261211a">
-<link rel="stylesheet" href="css/announcement.css?v=20261211a">
+<link rel="stylesheet" href="css/style.css?v=20261222">
+<link rel="stylesheet" href="css/ai.css?v=20261222">
+<link rel="stylesheet" href="css/enhanced.css?v=20261222">
+<link rel="stylesheet" href="css/announcement.css?v=20261222">
 <!-- 手机端适配层：底部导航栏 + 移动端布局细化（必须最后加载） -->
-<link rel="stylesheet" href="css/mobile.css?v=20261217e">
+<link rel="stylesheet" href="css/mobile.css?v=20261222">
 
 <!-- 依赖库加载器 -->
-<script src="js/lib-ready.js?v=1"></script>
+<script src="js/lib-ready.js?v=20261222"></script>
+<!-- 冷启动快照：尽早包住 fetch，首屏先用上次的数据（第 5 条） -->
+<script src="js/core/snapshot.js?v=20261222"></script>
 </head>
 <body>
 
@@ -267,6 +269,13 @@
       <button class="dl-play" id="dlPlay" onclick="playLinkOnline()">▶ 播放</button>
       <button class="dl-go" id="dlGo" onclick="startLinkDownload()">下载</button>
     </div>
+    <div class="dl-dest" id="dlDest">
+      <span class="dl-dest-cap">保存到</span>
+      <label class="dl-dest-opt"><input type="radio" name="dlDestMode" value="lib" checked onchange="dlDestChanged()"><span>应用片库 · 断网可看</span></label>
+      <label class="dl-dest-opt"><input type="radio" name="dlDestMode" value="local" onchange="dlDestChanged()"><span>本机文件夹</span></label>
+      <button class="dl-dest-pick" type="button" id="dlDestPick" onclick="dlPickFolder()">选择…</button>
+      <span class="dl-dest-path" id="dlDestPath">下载文件夹\澪鸢</span>
+    </div>
     <div class="dl-tip" id="dlTip">正在检测下载引擎…</div>
   </div>
   <div class="clear-body" id="offlineBody" style="padding:0"></div>
@@ -485,14 +494,14 @@
 
   <section class="panel-pane active" id="pane-source">
     <div class="mode-box">
-      <div class="mb-title">是否支持苹果CMS接口？</div>
+      <div class="mb-title">选择数据源模式</div>
       <div class="mb-desc">
-        选「是」→ 使用苹果CMS采集接口，聚合搜索后可在本站直接播放；<br>
-        选「否」→ 使用网页搜索源（{kw} 模板），点击卡片弹出内嵌预览，可自行选择是否直达目标站点。
+        选「是」→ 使用苹果CMS采集接口（上方列表），聚合搜索后可在本站直接播放；<br>
+        选「否」→ 使用 App 视频源，直接在各平台官方数据库里搜索，解析出官方流后在本站直接播放（无需跳转）。
       </div>
       <div class="radio-row">
         <label class="radio"><input type="radio" name="dataMode" value="cms"> 是（苹果CMS接口）</label>
-        <label class="radio"><input type="radio" name="dataMode" value="web"> 否（网页搜索源）</label>
+        <label class="radio"><input type="radio" name="dataMode" value="web"> 否（App视频源）</label>
       </div>
     </div>
     <div id="pane-cms-sources">
@@ -513,23 +522,17 @@
       </div>
     </div>
     <div id="pane-web-sources" style="display:none">
-      <p class="sub">这些是网页搜索源，用 <b style="color:var(--brand)">{kw}</b> 代表关键词。搜索时会在结果页列出各个站点，点击卡片弹出内嵌预览；点卡片右侧 <b>↗</b> 可直接在新窗口打开。</p>
+      <p class="sub">App 视频源直接调用各平台官方搜索接口，在平台自己的数据库里查找；点开卡片后由服务端解析官方播放流，在本站直接播放。勾选要参与搜索的平台通道。</p>
       <div class="panel-tools">
         <button onclick="selectAllWebSources(true)">全选</button>
         <button onclick="selectAllWebSources(false)">全不选</button>
         <button onclick="resetWebSources()">恢复默认</button>
       </div>
       <div class="api-list" id="webList"></div>
-      <div class="api-count">已选搜索源数量：<b id="webCount">0</b></div>
-      <div class="add-form" id="webForm">
-        <input id="newWebName" type="text" placeholder="名称，例如：某某影院">
-        <input id="newWebUrl" type="text" placeholder="搜索地址模板，用 {kw} 代表关键词，例如 https://www.example.com/search?wd={kw}">
-        <button id="addWebBtn" onclick="addWebSource()">＋ 添加搜索源</button>
-        <button class="cancel-edit" id="cancelWebEditBtn" onclick="cancelWebEdit()">取消编辑</button>
-      </div>
+      <div class="api-count">已选平台通道数量：<b id="webCount">0</b></div>
       <div class="hint">
-        模板必须包含 <b>{kw}</b> 占位符，搜索时会被替换成关键词。<br>
-        例如：<code>https://www.example.com/vodsearch/-------------.html?wd={kw}</code>
+        平台通道由服务端 <code>app-sources.js</code> 提供：爱奇艺、腾讯视频、优酷、芒果TV、哔哩哔哩、搜狐视频、咪咕视频、1905电影网、央视网、PP视频；「聚合搜索」= 一次查询全部通道。<br>
+        解析服务可在环境变量 <code>APP_PARSE_SERVICES</code> 里用逗号分隔配置，占位符 <code>{url}</code>，默认内置 5 条公共解析线。
       </div>
     </div>
   </section>
@@ -551,6 +554,18 @@
       <input type="range" id="bgDim" min="0" max="85" step="1" value="45">
       <span class="fv" id="bgDimVal">45%</span>
     </div>
+    <div id="ldUpdateBox">
+      <div class="pane-title" style="margin-top:26px">客户端更新</div>
+      <div class="set-card">
+        <div class="sw-name">🔄 检查更新</div>
+        <div class="sw-desc" style="margin-bottom:12px">
+          当前版本 <b id="ldAppVer">—</b><span id="ldAppBuild"></span><br>
+          发现新版本会在顶栏下方出现提示条，点「立即更新」自动下载并覆盖安装，片库和观影记录都保留。
+        </div>
+        <button class="mini-btn" style="width:100%" onclick="ldCheckUpdate()">🔄 检查更新</button>
+      </div>
+    </div>
+
     <div class="pane-title">启动与关闭</div>
     <div class="set-card">
       <div class="switch-row">
@@ -600,7 +615,7 @@
     <div class="pane-title" style="margin-top:28px">配置分享</div>
     <div class="share-box">
       <div class="share-title">📦 数据源备份 / 分享</div>
-      <div class="share-desc">把所有数据源（苹果CMS接口 + 网页搜索源，含启用状态）打包成一个 <code>.json</code> 文件，方便备份或分享给他人一键应用。</div>
+      <div class="share-desc">把所有数据源（苹果CMS接口 + App视频源，含启用状态）打包成一个 <code>.json</code> 文件，方便备份或分享给他人一键应用。</div>
       <div class="share-actions">
         <button class="primary" onclick="exportConfig()">📤 导出配置</button>
         <button onclick="document.getElementById('importFile').click()">📥 导入配置</button>
@@ -627,7 +642,7 @@
     <div class="pane-title" style="margin-top:28px">数据清理</div>
     <div class="set-card">
       <div class="sw-name">选择性清理本地数据</div>
-      <div class="sw-desc" style="margin-bottom:12px">打开选择窗口，可自由勾选要清理的项目：观看记录、Cookie、苹果CMS接口、网页搜索源，只删除你勾选的内容。</div>
+      <div class="sw-desc" style="margin-bottom:12px">打开选择窗口，可自由勾选要清理的项目：观看记录、Cookie、苹果CMS接口、App视频源，只删除你勾选的内容。</div>
       <button class="ghost-btn warn" style="margin-top:0" onclick="openClearDialog()">🎯 选择性清理数据</button>
       <button class="ghost-btn" style="margin-top:8px" onclick="clearAllUserData()">🧹 一键全部清除（还原默认）</button>
     </div>
@@ -713,7 +728,7 @@
     </div>
     <div class="clear-section">
       <div class="clear-section-title">
-        <span>🌐 网页搜索源</span>
+        <span>🌐 App视频源</span>
         <span class="count" id="clearWebCount">0 个</span>
         <button class="clear-mini-btn" onclick="clearSelectGroup('web', true)">全选</button>
         <button class="clear-mini-btn" onclick="clearSelectGroup('web', false)">全不选</button>
@@ -786,23 +801,26 @@
 </section>
 
 <!-- 站点公告内容（改公告只改这个文件） -->
-<script src="announcement.js?v=1"></script>
+<script src="announcement.js?v=20261222"></script>
 <!-- 引入 JS 逻辑（core.js 已按功能拆分，顺序不能调换） -->
-<script src="js/core/core.js?v=1"></script>
-<script src="js/core/account.js?v=20261211b"></script>
-<script src="js/core/ui.js?v=1"></script>
-<script src="js/core/player.js?v=20261211c"></script>
-<script src="js/core/search.js?v=20261211d"></script>
+<script src="js/core/core.js?v=20261222"></script>
+<script src="js/core/account.js?v=20261222"></script>
+<script src="js/core/ui.js?v=20261222"></script>
+<script src="js/core/player.js?v=20261222"></script>
+<script src="js/core/search.js?v=20261222"></script>
 <!-- 播放加速层：必须在 search.js 之后（它要接管 proxyUrl 与 hls.js 的 loader） -->
-<script src="js/core/net-boost.js?v=2"></script>
-<script src="js/core/profile.js?v=20261217b"></script>
-<script src="js/ai.js?v=1"></script>
-<script src="js/enhanced.js?v=1"></script>
-<script src="js/offline-link.js?v=2"></script>
-<script src="js/source-finder.js?v=1"></script>
-<script src="js/announcement.js?v=1"></script>
+<script src="js/core/net-boost.js?v=20261222.2"></script>
+<script src="js/core/profile.js?v=20261222"></script>
+<script src="js/ai.js?v=20261222"></script>
+<script src="js/enhanced.js?v=20261222"></script>
+<script src="js/offline-link.js?v=20261222"></script>
+<script src="js/source-finder.js?v=20261222"></script>
+<script src="js/core/line-health.js?v=20261222"></script>
+<script src="js/announcement.js?v=20261222"></script>
 <!-- 手机端底部导航与移动端交互（必须最后加载） -->
-<script src="js/mobile-nav.js?v=20261217d"></script>
+<script src="js/mobile-nav.js?v=20261222"></script>
+<!-- 桌面版：把「─ □ ✕」画进页面，窗口没有系统标题栏（浏览器里打开不生效） -->
+<script src="js/desktop-chrome.js?v=20261222"></script>
 <script>
 // PWA：仅 https / localhost 环境注册（file:// 打开不生效，静默跳过）
 if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){

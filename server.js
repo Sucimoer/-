@@ -47,6 +47,8 @@ const dns = require('dns');
 const { spawn } = require('child_process');
 const { URL } = require('url');
 const { Readable } = require('stream');
+const os = require('os');
+const appSources = require('./app-sources.js');
 
 const ROOT = __dirname;
 const BOOT_REV = 'engine-v3';   // 每次改动引擎逻辑递增，线上 /api/dl/health 的 rev 能确认跑的是不是新代码
@@ -88,7 +90,7 @@ const htmlCompCache = new Map(); // etag -> { br, gz, raw }
 
 // 不允许通过静态服务下载的文件（源码、配置、构建产物、备份、开发脚本）
 const DENY_FILES = [
-  /^server\.js$/i, /^build\.js$/i, /^package(-lock)?\.json$/i, /^render\.yaml$/i,
+  /^server\.js$/i, /^build\.js$/i, /^app-sources\.js$/i, /^package(-lock)?\.json$/i, /^render\.yaml$/i,
   /^proxy-allowlist(\.local)?\.json$/i, /^\.gitignore$/i, /^\.env/i,
   /^.*\.md$/i, /^\.git\//i, /^node_modules\//i, /^system\//i,
   /(^|\/)\.cache\//i,                    // 链接直下的临时文件目录
@@ -450,6 +452,11 @@ async function handleProxy(req, res, u, extraHeaders) {
     if (!referer) {
       try { referer = tu.origin + '/'; origin = tu.origin; } catch (e) {}
     }
+    // 芒果 CDN 只认 www.mgtv.com 的 Referer，用自身 origin 会被 nginx 400
+    if (!refRaw && (host === 'mgtv.com' || host.endsWith('.mgtv.com'))) {
+      referer = 'https://www.mgtv.com/';
+      origin = 'https://www.mgtv.com';
+    }
 
     const hdrs = {
       'User-Agent': UA,
@@ -597,6 +604,8 @@ async function handleProxy(req, res, u, extraHeaders) {
  *   POST   /api/dl/cancel     取消   {id}
  *   GET    /api/dl/file       取回文件 ?id=xxx（支持 Range）
  *   GET    /api/dl/list       服务器上还留着的成品
+ *   POST   /api/dl/export     把成品另存到本机文件夹 {id, dir}（桌面版「存到本机」用）
+ *   GET    /api/dl/dirs       常用目录（下载/视频/缓存根），给前端填默认值
  *   DELETE /api/dl/item       删除任务及其文件 ?id=xxx
  *
  * 环境变量：
@@ -604,9 +613,12 @@ async function handleProxy(req, res, u, extraHeaders) {
  *   DL_TOKEN           设置后所有接口都要带 ?token= 或 x-dl-token 头
  *   DL_CONCURRENCY     同时下载数，默认 2
  *   DL_TTL_HOURS       临时文件保留时长，默认 6 小时（浏览器存完后会主动删）
+ *   LY_CACHE_DIR       下载临时目录的固定位置（桌面版会指到 安装目录\data\webcache，
+ *                      这样网页包换版（a/b 槽）不会把正在下的文件丢掉）
  * =======================================================*/
+const CACHE_ROOT = process.env.LY_CACHE_DIR ? path.resolve(String(process.env.LY_CACHE_DIR)) : path.join(ROOT, '.cache');
 const DL = {
-  root: path.join(ROOT, '.cache', 'dl'),
+  root: path.join(CACHE_ROOT, 'dl'),
   jobs: new Map(),
   queue: [],
   running: 0,
@@ -949,6 +961,55 @@ function dlPublic(job) {
   };
 }
 
+/* ---------------- 导出到本机文件夹 ----------------
+ * 默认下载是「存进应用片库」（浏览器 IndexedDB，断网可看）。
+ * 用户选了「存到本机文件夹」时，下载完由这里把成品复制到指定目录：
+ * 文件名用视频标题（清掉 Windows 不允许的字符），重名自动加 (1)(2)…
+ * 复制而不是移动，片库里想再取一次也还在。
+ */
+function dlSafeFileName(s) {
+  let n = String(s || '').replace(/[\\/:*?"<>|\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim();
+  n = n.replace(/^\.+/, '').replace(/[. ]+$/, '');
+  if (!n) n = '视频';
+  return n.slice(0, 110);
+}
+
+function dlUniquePath(dir, base, ext) {
+  let p = path.join(dir, base + ext);
+  let i = 1;
+  while (fs.existsSync(p) && i < 999) {
+    p = path.join(dir, base + ' (' + i + ')' + ext);
+    i++;
+  }
+  return p;
+}
+
+function dlExportJob(job, dir, cb) {
+  const ext = path.extname(job.file) || '.mp4';
+  const target = dlUniquePath(dir, dlSafeFileName(job.title), ext);
+  let called = false;
+  const done = function (err, out) {
+    if (called) return;
+    called = true;
+    cb(err, out);
+  };
+  let rs, ws;
+  try {
+    rs = fs.createReadStream(job.file);
+    ws = fs.createWriteStream(target);
+  } catch (e) {
+    return done(e);
+  }
+  rs.on('error', function (e) { try { ws.destroy(); } catch (e2) {} done(e); });
+  ws.on('error', function (e) { try { rs.destroy(); } catch (e2) {} done(e); });
+  ws.on('finish', function () {
+    job.exported = target;
+    console.log('[dl] 已导出到本机：' + target);
+    done(null, target);
+  });
+  rs.pipe(ws);
+}
+
 // 过期清理：浏览器存完会自动删，这里只是兜底（进程被强杀、关页面等情况）
 function dlCleanup() {
   const now = Date.now();
@@ -983,8 +1044,7 @@ function sendJson(res, code, obj) {
 }
 
 function dlReadBody(req, cb) {
-  let size = 0;
-  let done = false;
+  let size = 0;  let done = false;
   const chunks = [];
   req.on('data', function (c) {
     if (done) return;
@@ -1647,6 +1707,40 @@ function handleDownloadApi(req, res, u) {
     return sendJson(res, 200, { ok: true });
   }
 
+  if (sub === 'dirs') {
+    // 「存到本机文件夹」的默认目录（桌面版还会让用户自己选）
+    const home = os.homedir();
+    return sendJson(res, 200, {
+      home: home,
+      downloads: path.join(home, 'Downloads'),
+      videos: path.join(home, 'Videos'),
+      cacheRoot: DL.root
+    });
+  }
+
+  if (sub === 'export') {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: '只接受 POST' });
+    return dlReadBody(req, function (err, body) {
+      if (err) return sendJson(res, 400, { error: err.message });
+      const job = DL.jobs.get(String(body.id || ''));
+      if (!job) return sendJson(res, 404, { error: '任务不存在' });
+      if (job.status !== 'done' || !job.file) return sendJson(res, 409, { error: '任务还没下载完' });
+      let dir = String(body.dir || '').trim();
+      if (!dir) return sendJson(res, 400, { error: '没有指定保存目录' });
+      try {
+        dir = path.resolve(dir);
+        fs.mkdirSync(dir, { recursive: true });
+        if (!fs.statSync(dir).isDirectory()) throw new Error('不是文件夹');
+      } catch (e) {
+        return sendJson(res, 400, { error: '目录不可用：' + e.message });
+      }
+      dlExportJob(job, dir, function (e2, target) {
+        if (e2) return sendJson(res, 500, { error: '写入失败：' + e2.message });
+        sendJson(res, 200, { ok: true, path: target, dir: dir, bytes: job.bytes || 0 });
+      });
+    });
+  }
+
   if (sub === 'file') return dlServeFile(req, res, u);
 
   // 在线点播：解析 → 播放（直链/HLS 走代理，DASH 走 ffmpeg 边合边播）
@@ -1679,6 +1773,14 @@ const server = http.createServer(function (req, res) {
   // 链接直下（yt-dlp）：POST 提交、DELETE 删除，所以放在「只允许 GET」的静态判断之前
   if (url.pathname === '/api/dl' || url.pathname.indexOf('/api/dl/') === 0) {
     handleDownloadApi(req, res, url);
+    return;
+  }
+
+  // App 视频源：平台搜索 + 官方流解析（服务端跑，避开浏览器跨域）
+  if (url.pathname === '/api/app' || url.pathname.indexOf('/api/app/') === 0) {
+    appSources.handle(req, res, url).catch(function (e) {
+      try { sendJson(res, 200, { ok: false, error: 'app-sources: ' + (e && e.message || e) }); } catch (_) {}
+    });
     return;
   }
 

@@ -1182,9 +1182,11 @@ async function renderOfflineInProfile(box){
 
   /* 【新增】离线页顶部的操作条：链接直下入口 + 全部清除
      （链接直下走的是弹窗里的输入框，这里只负责把入口露出来） */
+  const isDesk = !!(window.__LY_DESKTOP_WEBVIEW__ || (window.chrome && window.chrome.webview));
   const barHtml = (n, bytes) => `<div class="pf-bar">
     <span class="pf-bar-t">共 <b>${n}</b> 集 · <b>${bytes}</b> · 保存在本机</span>
     <button class="mini-btn" style="flex:0 0 auto;width:auto;min-width:0;padding:8px 12px" onclick="openOfflineDialog()">🔗 链接下载</button>
+    ${isDesk ? '<button class="mini-btn" style="flex:0 0 auto;width:auto;min-width:0;padding:8px 12px" onclick="typeof ldOpenCache===\'function\'&&ldOpenCache()">📂 打开下载目录</button>' : ''}
     <button class="mini-btn" style="flex:0 0 auto;width:auto;min-width:0;padding:8px 12px" onclick="clearAllOfflineFromProfile()">🗑 清空</button>
   </div>`;
 

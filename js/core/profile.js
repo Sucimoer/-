@@ -392,17 +392,15 @@ function addApi(){
 function renderWebSourceList(){
   const box = $('#webList'); if(!box) return;
   if(!WEB_SOURCES.length){
-    box.innerHTML = `<div style="padding:26px 8px;text-align:center;color:var(--muted);font-size:13px">还没有搜索源，请在下方添加</div>`;
+    box.innerHTML = `<div style="padding:26px 8px;text-align:center;color:var(--muted);font-size:13px">没有可用的平台通道</div>`;
   }else{
     box.innerHTML = WEB_SOURCES.map((s, i) => `
-      <div class="api-item${s.enabled ? ' on' : ''}${i === editingWebIdx ? ' editing' : ''}" onclick="toggleWebSource(${i})">
+      <div class="api-item${s.enabled ? ' on' : ''}" onclick="toggleWebSource(${i})">
         <input type="checkbox" ${s.enabled ? 'checked' : ''} onclick="event.stopPropagation(); toggleWebSource(${i}, this.checked)">
         <div class="api-info">
           <div class="api-name">${s.icon || '🔍'} ${esc(s.name)}</div>
-          <div class="api-url" title="${esc(s.url)}">${esc(s.url)}</div>
+          <div class="api-url" title="平台官方数据库直搜 → 服务端解析直链 → 本站直接播放">平台官方数据库直搜 · 服务端解析直链 · 本站直接播放</div>
         </div>
-        <span class="edit" title="修改" onclick="event.stopPropagation(); editWebSource(${i})">✎</span>
-        <span class="del" title="删除" onclick="event.stopPropagation(); delWebSource(${i})">✕</span>
       </div>`).join('');
   }
   updateWebCount();
@@ -416,56 +414,12 @@ function toggleWebSource(i, on){
   if(row){ row.classList.toggle('on', on); const cb = row.querySelector('input[type=checkbox]'); if(cb) cb.checked = on; }
   updateWebCount();
 }
-function selectAllWebSources(on){ WEB_SOURCES.forEach(s => s.enabled = on); saveWebSources(); renderWebSourceList(); toast(on ? `已全选 ${WEB_SOURCES.length} 个搜索源` : '已全部取消'); }
+function selectAllWebSources(on){ WEB_SOURCES.forEach(s => s.enabled = on); saveWebSources(); renderWebSourceList(); toast(on ? `已全选 ${WEB_SOURCES.length} 个平台通道` : '已全部取消'); }
 function resetWebSources(){
-  WEB_SOURCES = JSON.parse(JSON.stringify(DEFAULT_WEB_SOURCES)); saveWebSources(); cancelWebEdit(); renderWebSourceList();
-  toast('已恢复默认搜索源');
+  WEB_SOURCES = JSON.parse(JSON.stringify(DEFAULT_WEB_SOURCES)); saveWebSources(); renderWebSourceList();
+  toast('已恢复默认平台通道');
 }
-function delWebSource(i){
-  if(!WEB_SOURCES[i]) return;
-  const name = WEB_SOURCES[i].name;
-  WEB_SOURCES.splice(i, 1); saveWebSources();
-  if(editingWebIdx === i) cancelWebEdit(); else if(editingWebIdx > i) editingWebIdx--;
-  renderWebSourceList(); toast('已删除：' + name);
-}
-function editWebSource(i){
-  const s = WEB_SOURCES[i]; if(!s) return;
-  editingWebIdx = i;
-  $('#newWebName').value = s.name || '';
-  $('#newWebUrl').value  = s.url  || '';
-  const form = $('#webForm'); if(form) form.classList.add('editing');
-  $('#addWebBtn').textContent = '✔ 保存修改';
-  $('#cancelWebEditBtn').style.display = 'block';
-  renderWebSourceList();
-  if(form) form.scrollIntoView({ behavior:'smooth', block:'nearest' });
-  $('#newWebName').focus();
-}
-function cancelWebEdit(){
-  editingWebIdx = -1;
-  const n = $('#newWebName'), u = $('#newWebUrl');
-  if(n) n.value = ''; if(u) u.value = '';
-  const form = $('#webForm'); if(form) form.classList.remove('editing');
-  const btn = $('#addWebBtn'); if(btn) btn.textContent = '＋ 添加搜索源';
-  const cbtn = $('#cancelWebEditBtn'); if(cbtn) cbtn.style.display = 'none';
-}
-function addWebSource(){
-  const name = $('#newWebName').value.trim();
-  let url = $('#newWebUrl').value.trim();
-  if(!name || !url) return toast('名称和地址模板都要填');
-  if(!url.includes('{kw}')) return toast('模板必须包含 {kw} 占位符');
-  if(!/^https?:\/\//i.test(url)) url = 'https://' + url;
-  if(editingWebIdx > -1 && WEB_SOURCES[editingWebIdx]){
-    if(WEB_SOURCES.some((s, idx) => idx !== editingWebIdx && s.url === url)) return toast('该搜索源已存在');
-    WEB_SOURCES[editingWebIdx].name = name;
-    WEB_SOURCES[editingWebIdx].url  = url;
-    saveWebSources(); cancelWebEdit(); renderWebSourceList();
-    toast('已保存修改：' + name); return;
-  }
-  if(WEB_SOURCES.some(s => s.url === url)) return toast('该搜索源已存在');
-  WEB_SOURCES.push({ id:'w_' + Date.now(), name, icon:'⭐', url, enabled:true, custom:true });
-  saveWebSources(); $('#newWebName').value = ''; $('#newWebUrl').value = '';
-  renderWebSourceList(); toast('已添加搜索源：' + name);
-}
+function cancelWebEdit(){ editingWebIdx = -1; }
 
 /* =========================================================
  *  ★ 自动查找可用接口

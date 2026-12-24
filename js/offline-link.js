@@ -105,7 +105,15 @@ async function startLinkDownload(){
   const sel = document.getElementById('dlQuality');
   const quality = (sel && sel.value) || '1080';
 
-  LINK_DL.active = { id: '', url: url, quality: quality };
+  // 保存位置：应用片库（IndexedDB）或本机文件夹（下载完由 server 复制到磁盘）
+  const destMode = dlDestMode();
+  if(destMode === 'local' && !dlDestGetDir()){
+    dlPickFolder();
+    return toast('请先点「选择…」挑一个保存文件夹');
+  }
+
+  LINK_DL.active = { id: '', url: url, quality: quality,
+                     dest: { mode: destMode, dir: dlDestGetDir() } };
   LINK_DL.fails = 0;
   dlSetBusy(true);
   setCacheToast(true, '正在解析链接…', 1);
@@ -223,6 +231,10 @@ async function dlReadBlob(res, onProgress){
 }
 
 async function dlSaveResult(job){
+  // 用户选了「存到本机文件夹」：直接落盘，不进片库
+  const dest = (LINK_DL.active && LINK_DL.active.dest) || { mode: 'lib', dir: '' };
+  if(dest.mode === 'local') return dlExportToLocal(job, dest.dir);
+
   const title = job.title || '链接视频';
   setCacheToast(true, '正在存入离线片库…', 94);
   dlTipSet('「' + title.slice(0, 30) + '」下载完成，正在写入本机片库…', '');
@@ -579,3 +591,118 @@ if(document.readyState === 'loading'){
   dlHealthCheck();
 }
 console.log('[澪鸢] 链接直下（yt-dlp）模块已加载');
+/* ================== 保存位置：应用片库 / 本机文件夹 ================== */
+const DL_DEST_KEY = 'ly_dl_dest_dir_v1';
+
+function dlHasNative(){
+  try{ return !!(window.chrome && window.chrome.webview && window.chrome.webview.postMessage); }
+  catch(e){ return false; }
+}
+
+function dlDestMode(){
+  const el = document.querySelector('input[name="dlDestMode"]:checked');
+  return el ? el.value : 'lib';
+}
+
+function dlDestGetDir(){
+  try{ return localStorage.getItem(DL_DEST_KEY) || ''; }catch(e){ return ''; }
+}
+
+function dlDestSetDir(p){
+  try{ localStorage.setItem(DL_DEST_KEY, p || ''); }catch(e){}
+  dlDestRender();
+}
+
+function dlDestRender(){
+  const box = document.getElementById('dlDestPath');
+  const pick = document.getElementById('dlDestPick');
+  const local = dlDestMode() === 'local';
+  const dir = dlDestGetDir();
+  if(box){
+    box.textContent = local ? (dir || '还没选文件夹，点右边「选择…」') : '下载完成后自动存进片库';
+    box.classList.toggle('on', local && !!dir);
+    box.title = dir || '';
+  }
+  if(pick){
+    pick.style.display = local ? '' : 'none';
+  }
+  if(!local) return;
+  if(!dir){
+    // 第一次切到「本机文件夹」：用系统下载目录下的 澪鸢 作为默认值
+    fetch(DL_API + '/dirs', { cache: 'no-store' })
+      .then(r => r.json())
+      .then(d => {
+        if(!dlDestGetDir() && d && d.downloads) dlDestSetDir(d.downloads + '\\澪鸢');
+      })
+      .catch(() => {});
+  }
+}
+
+function dlDestChanged(){ dlDestRender(); }
+
+function dlPickFolder(){
+  if(dlHasNative()){
+    window.chrome.webview.postMessage({ type: 'ly-pick-folder', current: dlDestGetDir() });
+    return;
+  }
+  // 浏览器里没有系统目录选择框：让用户直接填/粘贴一个路径
+  const cur = dlDestGetDir();
+  const v = window.prompt('输入保存视频的文件夹路径（不存在会自动创建）', cur || 'D:\\视频\\澪鸢');
+  if(v && v.trim()) dlDestSetDir(v.trim());
+}
+
+// 桌面版把用户选好的文件夹回传过来
+function dlOnNativeMessage(data){
+  if(!data || typeof data !== 'object') return;
+  if(data.type === 'ly-folder' && data.path){
+    dlDestSetDir(data.path);
+    toast('📁 保存到：' + data.path);
+  }
+}
+
+if(dlHasNative()){
+  try{ window.chrome.webview.addEventListener('message', ev => dlOnNativeMessage(ev.data)); }catch(e){}
+}
+window.addEventListener('message', function(ev){ dlOnNativeMessage(ev.data); });
+
+/* 下载完成后：导出到本机文件夹 */
+async function dlExportToLocal(job, dir){
+  const title = job.title || '链接视频';
+  if(!dir) return dlAbort('没有指定保存文件夹');
+
+  setCacheToast(true, '正在保存到本机文件夹…', 97);
+  dlTipSet('「' + title.slice(0, 28) + '」下载完成，正在保存到 ' + dir + ' …', '');
+
+  let out = null;
+  try{
+    const r = await fetch(DL_API + '/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: job.id, dir: dir })
+    });
+    const j = await r.json().catch(() => ({}));
+    if(!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    out = j.path || dir;
+  }catch(e){
+    dlAbort('保存到本机失败：' + (e.message || '未知错误'));
+    return;
+  }
+
+  dlTipSet('✅ 已保存到：' + out, 'ok');
+  setCacheToast(true, '✅ 已保存到本机', 100);
+  setTimeout(() => setCacheToast(false), 1800);
+  toast('✅ 已保存：' + title.slice(0, 18));
+
+  // 桌面版顺手把文件夹弹出来（找不到就只提示路径）
+  if(dlHasNative()){
+    try{ window.chrome.webview.postMessage({ type: 'ly-open-folder', path: dir }); }catch(e){}
+  }
+  // 成品已经落到用户磁盘，服务器那份临时文件删掉省空间
+  fetch(DL_API + '/item?id=' + encodeURIComponent(job.id), { method: 'DELETE' }).catch(() => {});
+
+  LINK_DL.active = null;
+  LINK_DL.pollStop = null;
+  dlSetBusy(false);
+}
+
+setTimeout(dlDestRender, 0);

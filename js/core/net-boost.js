@@ -94,6 +94,7 @@
 
   function knownMode(u) {
     var h = hostOf(u);
+    if (h && /(^|\.)mgtv\.com(:\d+)?$/i.test(h)) return 'proxy'; // 芒果 CDN 只认 mgtv Referer，浏览器直连必 400
     return h ? hostMode[h] : 'proxy';
   }
 

@@ -188,7 +188,7 @@ function bindSettingsEvents(){
       if(!r.checked) return;
       SETTINGS.dataMode = r.value;
       saveSettings(); applyDataMode();
-      if(r.value === 'web'){ renderWebSourceList(); toast('已切换到「网页搜索源」模式'); }
+      if(r.value === 'web'){ renderWebSourceList(); toast('已切换到「App视频源」模式'); }
       else{ renderApiList(); toast('已切换到「苹果CMS接口」模式'); }
     });
   });
@@ -354,7 +354,7 @@ function applyImportedConfig(data){
     .map(s => ({ id: typeof s.id==='string'?s.id:'', name:(s.name&&String(s.name).trim())||'未命名搜索源',
       icon:(s.icon&&String(s.icon).trim())||'🔍', url:s.url.trim(), enabled:s.enabled!==false }));
   if(!validApis.length && !validWeb.length){ toast('❌ 文件里没有找到有效的数据源'); return; }
-  const msg = '📦 发现配置文件：\n\n· 苹果CMS接口：'+validApis.length+' 个\n· 网页搜索源：'+validWeb.length+' 个\n\n' +
+  const msg = '📦 发现配置文件：\n\n· 苹果CMS接口：'+validApis.length+' 个\n· App视频源：'+validWeb.length+' 个\n\n' +
               '将采用「合并」方式导入：\n· 保留现有全部数据源\n· 只把新数据源追加进来\n· 网址重复的项会自动跳过\n\n确定继续吗？';
   if(!confirm(msg)) return;
   const apiUrlSet = new Set(APIS.map(a => a.url));
@@ -426,7 +426,7 @@ function renderClearLists(){
     }).join('');
   }
   if(!WEB_SOURCES.length){
-    webBox.innerHTML = '<div class="clear-empty">暂无网页搜索源</div>';
+    webBox.innerHTML = '<div class="clear-empty">暂无App视频源</div>';
     const cnt = document.getElementById('clearWebCount'); if(cnt) cnt.textContent = '0 个';
   }else{
     const cnt = document.getElementById('clearWebCount'); if(cnt) cnt.textContent = WEB_SOURCES.length + ' 个';
@@ -466,7 +466,7 @@ function updateClearSummary(){
   const btn = document.getElementById('clearExecBtn'); if(btn) btn.disabled = total === 0;
   const parts = [];
   if(p) parts.push('观看记录'); if(c) parts.push('Cookie');
-  if(apiN) parts.push(`CMS接口 ${apiN} 个`); if(webN) parts.push(`网页搜索源 ${webN} 个`);
+  if(apiN) parts.push(`CMS接口 ${apiN} 个`); if(webN) parts.push(`App视频源 ${webN} 个`);
   const sum = document.getElementById('clearSummary');
   if(sum) sum.innerHTML = total === 0 ? '未选择任何内容' : `已选 <b>${total}</b> 项：${parts.join(' · ')}`;
 }
@@ -479,7 +479,7 @@ function executeSelectiveClear(){
   const parts = [];
   if(p) parts.push('全部观看记录'); if(c) parts.push('本站 Cookie');
   if(apiIds.length) parts.push(`${apiIds.length} 个苹果CMS接口`);
-  if(webIds.length) parts.push(`${webIds.length} 个网页搜索源`);
+  if(webIds.length) parts.push(`${webIds.length} 个App视频源`);
   const ok = confirm('确定要清除以下数据吗？\n\n· ' + parts.join('\n· ') + '\n\n此操作不可恢复！');
   if(!ok) return;
   if(p){ try{ localStorage.removeItem(progressKey()); }catch(e){} mutateBucket(b => { b.history = []; b.clearedHistoryAt = Date.now(); b.removedHis = []; }); }
@@ -516,7 +516,7 @@ function clearAllUserData(){
   const customWebCount = WEB_SOURCES.filter(s => !DEFAULT_WEB_SOURCES.some(d => d.id === s.id)).length;
   const ok = confirm(
     '确定要清除以下本地数据吗？\n\n· 全部观看记录\n· 你自定义添加的 ' + customApiCount + ' 个 API 接口\n' +
-    '· 你自定义添加的 ' + customWebCount + ' 个网页搜索源\n· 本站写入的 Cookie\n\n' +
+    '· 你自定义添加的 ' + customWebCount + ' 个App视频源\n· 本站写入的 Cookie\n\n' +
     '数据源会还原为内置默认列表与默认勾选状态。\n此操作不可恢复！'
   );
   if(!ok) return;

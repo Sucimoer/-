@@ -1378,3 +1378,22 @@ body.pseudo-fs-lock{overflow:hidden;height:100vh;height:100dvh}
   .top{gap:9px;padding:10px 14px}
   .brand span{display:none}
 }
+
+/* ===== 链接直下：保存位置选择（应用片库 / 本机文件夹） ===== */
+.dl-dest{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0 2px;font-size:13px;color:#9aa3b2}
+.dl-dest-cap{color:#6f7889;letter-spacing:.3px}
+.dl-dest-opt{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border:1px solid rgba(255,255,255,.10);border-radius:999px;background:rgba(255,255,255,.03);cursor:pointer;transition:.16s;white-space:nowrap}
+.dl-dest-opt:hover{border-color:rgba(255,255,255,.22);background:rgba(255,255,255,.06)}
+.dl-dest-opt input{accent-color:#e0455a;margin:0;cursor:pointer}
+.dl-dest-opt:has(input:checked){border-color:rgba(224,69,90,.65);background:rgba(224,69,90,.12);color:#ffd9de}
+.dl-dest-pick{padding:5px 12px;border:1px solid rgba(255,255,255,.14);border-radius:8px;background:rgba(255,255,255,.05);color:#cfd6e4;font-size:12.5px;cursor:pointer;transition:.16s}
+.dl-dest-pick:hover{background:rgba(255,255,255,.11);color:#fff}
+.dl-dest-path{flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#7e879a;font-size:12px;font-family:Consolas,Menlo,monospace}
+.dl-dest-path.on{color:#8fd6a4}
+@media (max-width:560px){
+  .dl-dest-path{flex-basis:100%;order:9}
+}
+
+/* ---- 桌面版：设置里的「客户端更新」只在客户端里显示 ---- */
+#ldUpdateBox{display:none}
+html.ldesk #ldUpdateBox{display:block}

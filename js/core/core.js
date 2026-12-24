@@ -510,23 +510,26 @@ function parseApiResponse(text){
 }
 
 const WEB_LS_KEY = 'yingchao_web_sources_v1';
+// App 视频源：走服务端 /api/app/*，在平台自己的数据库里搜索并解析官方流
 const DEFAULT_WEB_SOURCES = [
-  { id:'w_baidu',    name:'百度',     icon:'🔍', url:'https://www.baidu.com/s?wd={kw}',                                enabled:true  },
-  { id:'w_bing',     name:'必应',     icon:'🌐', url:'https://www.bing.com/search?q={kw}+在线观看',                    enabled:true  },
-  { id:'w_iqiyi',    name:'爱奇艺',   icon:'🟩', url:'https://so.iqiyi.com/so/q_{kw}',                                 enabled:false },
-  { id:'w_qq',       name:'腾讯视频', icon:'🟦', url:'https://v.qq.com/x/search/?q={kw}',                              enabled:false },
-  { id:'w_youku',    name:'优酷',     icon:'🟧', url:'https://so.youku.com/search_video/q_{kw}',                       enabled:false },
-  { id:'w_mgtv',     name:'芒果TV',   icon:'🟨', url:'https://so.mgtv.com/so?k={kw}',                                  enabled:false },
-  { id:'w_bilibili', name:'哔哩哔哩', icon:'📺', url:'https://search.bilibili.com/all?keyword={kw}',                   enabled:false },
-  { id:'w_douban',   name:'豆瓣',     icon:'🎬', url:'https://search.douban.com/movie/subject_search?search_text={kw}', enabled:false },
-  { id:'w_olevod',   name:'欧乐影院', icon:'🎥', url:'https://www.olevod.com/index.php/vod/search.html?wd={kw}',       enabled:false },
-  { id:'w_libvio',   name:'Libvio',   icon:'🎞️', url:'https://www.libvio.pro/search/-------------.html?wd={kw}',       enabled:false }
+  { id:'w_iqiyi',    name:'爱奇艺',    icon:'🟩', provider:'iqiyi',    url:'https://so.iqiyi.com/so/q_{kw}',                          enabled:true },
+  { id:'w_tencent',  name:'腾讯视频',  icon:'🟦', provider:'tencent',  url:'https://v.qq.com/x/search/?q={kw}',                       enabled:true },
+  { id:'w_youku',    name:'优酷',      icon:'🟧', provider:'youku',    url:'https://so.youku.com/search_video/q_{kw}',                enabled:true },
+  { id:'w_mgtv',     name:'芒果TV',    icon:'🟨', provider:'mgtv',     url:'https://so.mgtv.com/so?k={kw}',                           enabled:true },
+  { id:'w_bilibili', name:'哔哩哔哩',  icon:'📺', provider:'bilibili', url:'https://search.bilibili.com/all?keyword={kw}',            enabled:true },
+  { id:'w_sohu',     name:'搜狐视频',  icon:'🎥', provider:'sohu',     url:'https://search.sohu.com/?keyword={kw}',                   enabled:true },
+  { id:'w_migu',     name:'咪咕视频',  icon:'📱', provider:'migu',     url:'https://www.miguvideo.com/p/search?keyword={kw}',         enabled:true },
+  { id:'w_m1905',    name:'1905电影网',icon:'🎞️', provider:'m1905',    url:'https://www.1905.com/search/?q={kw}',                     enabled:true },
+  { id:'w_cctv',     name:'央视网',    icon:'📡', provider:'cctv',     url:'https://search.cctv.com/search.php?qtext={kw}',           enabled:true },
+  { id:'w_pptv',     name:'PP视频',    icon:'▶️', provider:'pptv',     url:'https://search.pptv.com/s_video?kw={kw}',                 enabled:true },
+  { id:'w_all',      name:'聚合搜索',  icon:'⚡', provider:'*',        url:'',                                                         enabled:true }
 ];
 let WEB_SOURCES = loadWebSources();
 function loadWebSources(){
   try{
     const raw = JSON.parse(localStorage.getItem(WEB_LS_KEY) || 'null');
-    if(Array.isArray(raw) && raw.length) return raw;
+    // 旧版是 {kw} 网页搜索模板，没有 provider 字段；整批替换为新的 App 视频源
+    if(Array.isArray(raw) && raw.length && raw.every(s => s && s.provider)) return raw;
   }catch(e){}
   return JSON.parse(JSON.stringify(DEFAULT_WEB_SOURCES));
 }

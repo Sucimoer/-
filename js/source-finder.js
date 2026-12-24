@@ -734,7 +734,7 @@
     }
     msg += '。';
     if (!S.auto && typeof SETTINGS !== 'undefined' && SETTINGS.dataMode === 'web') {
-      msg += '<br>⚠️ 当前是「网页搜索源」模式，加入后需要切到「苹果CMS接口」才会参与搜索。';
+      msg += '<br>⚠️ 当前是「App视频源」模式，加入后需要切到「苹果CMS接口」才会参与搜索。';
     }
     sfMsg(msg);
 

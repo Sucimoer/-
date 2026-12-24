@@ -205,88 +205,126 @@ async function doSearch(kw){
 
 
 
-function doWebSearch(kw){
+/* =========================================================
+ *  App 视频源模式：走服务端 /api/app/search 在平台数据库里搜索，
+ *  点开卡片后 /api/app/resolve 解析出官方直链（m3u8/mp4）直接播放。
+ * =======================================================*/
+async function fetchAppSearch(provider, kw, signal){
+  const r = await fetch('/api/app/search?provider=' + encodeURIComponent(provider) + '&kw=' + encodeURIComponent(kw), { cache:'no-store', signal });
+  const j = await r.json();
+  if(!j || !j.ok) throw new Error((j && j.error) || '搜索失败');
+  return j;
+}
+async function fetchAppResolve(it){
+  const qs = 'provider=' + encodeURIComponent(it.provider || '') +
+    '&id=' + encodeURIComponent(it.id || '') +
+    '&url=' + encodeURIComponent(it.pageUrl || '');
+  const r = await fetch('/api/app/resolve?' + qs, { cache:'no-store' });
+  return r.json();
+}
+async function doWebSearch(kw){
   showView('view-results');
-  const list = WEB_SOURCES.filter(s => s.enabled);
-  if(!list.length){
+  const conf = WEB_SOURCES.filter(s => s.enabled);
+  if(!conf.length){
     $('#resultMeta').innerHTML = '';
-    $('#resultBody').innerHTML = `<div class="empty"><div class="big">🔗</div><h3>还没有启用任何网页搜索源</h3><p>点右上角 ⚙ 设置 → 数据源，勾选或添加搜索源</p></div>`;
+    $('#resultBody').innerHTML = `<div class="empty"><div class="big">🔌</div><h3>还没有启用任何 App 视频源</h3><p>点右上角 ⚙ 设置 → 数据源，勾选平台通道</p></div>`;
     return;
   }
-  $('#resultMeta').innerHTML = `<span>关键词 <b>${esc(kw)}</b> · 已启用 <b>${list.length}</b> 个网页搜索源</span>
-    <button class="mini-btn" style="flex:0 0 auto;width:auto;min-width:0;padding:8px 16px" onclick="openAllWeb()">⚡ 一键全源</button>`;
-  $('#resultBody').innerHTML = `<div class="web-grid">${list.map(s => {
-    const u = s.url.replace(/\{kw\}/g, encodeURIComponent(kw));
-    return `<div class="web-card">
-      <div class="ic">${s.icon || '🔍'}</div>
-      <div style="min-width:0;flex:1">
-        <div class="nm">${esc(s.name)}</div>
-        <div class="u" title="${esc(u)}">${esc(u)}</div>
-      </div>
-      <div class="actions">
-        <button class="act-btn preview" onclick="openWebView('${s.id}')">🔍 预览</button>
-        <button class="act-btn direct" onclick="openWebSource('${s.id}')">↗ 直达</button>
-      </div>
-    </div>`;
-  }).join('')}</div>`;
-}
-function openWebSource(id){
-  const s = WEB_SOURCES.find(x => x.id === id); if(!s) return;
-  const kw = state.keyword || $('#kw').value.trim(); if(!kw) return toast('请先输入关键词');
-  window.open(s.url.replace(/\{kw\}/g, encodeURIComponent(kw)), '_blank', 'noopener');
-}
-function openAllWeb(){
-  const kw = state.keyword || $('#kw').value.trim(); if(!kw) return toast('请先输入关键词');
-  const list = WEB_SOURCES.filter(s => s.enabled); if(!list.length) return toast('没有启用的搜索源');
-  list.forEach((s, i) => {
-    setTimeout(() => { window.open(s.url.replace(/\{kw\}/g, encodeURIComponent(kw)), '_blank', 'noopener'); }, i * 160);
-  });
-  toast(`已尝试打开 ${list.length} 个站点，若被拦截请允许本站弹出窗口`);
-}
+  let providers = conf.filter(s => s.provider && s.provider !== '*').map(s => ({ id:s.provider, name:s.name }));
+  if(conf.some(s => s.provider === '*')){
+    try{
+      const pr = await fetch('/api/app/providers', { cache:'no-store' });
+      const pj = await pr.json();
+      if(pj && pj.ok && Array.isArray(pj.providers)){
+        pj.providers.forEach(p => { if(!providers.some(x => x.id === p.id)) providers.push({ id:p.id, name:p.name }); });
+      }
+    }catch(e){}
+  }
+  if(!providers.length){ $('#resultBody').innerHTML = `<div class="empty"><div class="big">⚠️</div><h3>没有可用的平台通道</h3></div>`; return; }
 
-async function openWebView(id){
-  const s = WEB_SOURCES.find(x => x.id === id); if(!s) return;
-  const kw = state.keyword || $('#kw').value.trim(); if(!kw) return toast('请先输入关键词');
-  const url = s.url.replace(/\{kw\}/g, encodeURIComponent(kw));
-  wvState = { url, name: s.name, icon: s.icon || '🔍' };
-  $('#wvIcon').textContent = wvState.icon;
-  $('#wvName').textContent = wvState.name;
-  $('#wvUrl').textContent  = url; $('#wvUrl').title = url;
-  $('#webviewMask').classList.add('open');
-  $('#webview').classList.add('open');
-  await loadWebViewPreview(url);
-}
-function closeWebView(){
-  $('#webviewMask').classList.remove('open');
-  $('#webview').classList.remove('open');
-  hideWvTip(); wvToken++;
-  setTimeout(() => { const f = $('#wvFrame'); if(f){ f.srcdoc = ''; f.removeAttribute('src'); } }, 240);
-}
-function hideWvTip(){ const t = $('#wvTip'); if(t) t.classList.remove('show'); }
-function loadWebViewPreview(url){
-  const myToken = ++wvToken;
-  const frame = $('#wvFrame'), loading = $('#wvLoading'), fail = $('#wvFail');
-  loading.style.display = 'flex'; fail.style.display = 'none'; hideWvTip();
-  frame.style.display = 'block'; frame.removeAttribute('srcdoc'); frame.removeAttribute('src');
-  let settled = false;
-  const finish = (showTip) => {
-    if(settled || myToken !== wvToken) return;
-    settled = true; loading.style.display = 'none';
-    if(showTip){ setTimeout(() => { if(myToken === wvToken){ const t = $('#wvTip'); if(t) t.classList.add('show'); } }, 1000); }
+  if(currentSearchController) currentSearchController.abort();
+  currentSearchController = new AbortController();
+  const signal = currentSearchController.signal;
+  state.keyword = kw; state.results = [];
+  state.resultFilterSource = ''; state.resultSort = state.resultSort || 'relevance';
+
+  $('#resultMeta').innerHTML = `<span>正在平台数据库中搜索 <b>${esc(kw)}</b> …（${providers.length} 个通道）</span>`;
+  $('#resultBody').innerHTML = `<div class="loading"><div class="spinner"></div><span>正在并发查询 ${providers.map(p => esc(p.name)).join('、')} …</span></div>`;
+
+  // 同一平台内按标题去重，平台之间同名作品合并成一张卡片（多通道备选）
+  const map = new Map();
+  const hits = new Set();
+  let done = 0;
+  function merge(provider) {
+    return function (items) {
+      (items || []).forEach(it => {
+        if(!it || !it.vod_name) return;
+        const key = normalizeMovieName(it.vod_name);
+        let m = map.get(key);
+        const appItem = { provider: provider.id, name: provider.name, id: it.vod_id || '', pageUrl: it._pageUrl || '' };
+        if(!m){
+          m = Object.assign({}, it, {
+            _source: provider.name,
+            _appProvider: provider.id,
+            _appItems: [appItem],
+            _allSources: [provider.name]
+          });
+          map.set(key, m);
+        }else{
+          if(!m._allSources.includes(provider.name)) m._allSources.push(provider.name);
+          if(!m._appItems.some(x => x.provider === provider.id && x.pageUrl === appItem.pageUrl)) m._appItems.push(appItem);
+          if(!m.vod_pic && it.vod_pic) m.vod_pic = it.vod_pic;
+          if(!m.vod_content && it.vod_content) m.vod_content = it.vod_content;
+          if(!m.vod_year && it.vod_year) m.vod_year = it.vod_year;
+          if(!m.vod_remarks && it.vod_remarks) m.vod_remarks = it.vod_remarks;
+        }
+        hits.add(provider.name);
+      });
+    };
+  }
+  const tasks = providers.map(async p => {
+    try{
+      const j = await fetchAppSearch(p.id, kw, signal);
+      if(signal.aborted) return;
+      merge(p)(j.list || []);
+    }catch(e){}
+    done++;
+  });
+  await Promise.allSettled(tasks);
+  if(signal.aborted) return;
+
+  let list = [...map.values()];
+  if(!list.length){
+    $('#resultMeta').innerHTML = '';
+    $('#resultBody').innerHTML = `<div class="empty"><div class="big">🎬</div><h3>各平台都没有找到「${esc(kw)}」</h3><p>换个关键词，或稍后再试（部分平台搜索接口会限流）</p></div>`;
+    return;
+  }
+  sortResultList(list);
+  state.results = list;
+  const srcList = [...hits];
+  $('#resultMeta').innerHTML =
+    `<span>共找到 <b>${list.length}</b> 部作品 · 已查询 <b>${done}/${providers.length}</b> 个平台通道</span>
+     <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px">
+       <span style="font-size:12px;color:var(--muted)">来源</span>
+       ${srcList.map(s => `<button class="result-tool-btn${state.resultFilterSource === s ? ' active' : ''}" data-src="${esc(s)}">${esc(s)}</button>`).join('')}
+     </div>`;
+  $('#resultMeta').onclick = function(e){
+    const b = e.target.closest('[data-src]');
+    if(!b) return;
+    state.resultFilterSource = state.resultFilterSource === b.dataset.src ? '' : b.dataset.src;
+    const shown = state.resultFilterSource
+      ? state.results.filter(m => (m._allSources || []).includes(state.resultFilterSource))
+      : state.results;
+    $('#resultBody').innerHTML = `<div class="grid">${shown.map((m) => renderCard(m, state.results.indexOf(m))).join('')}</div>`;
+    $('#resultMeta').querySelectorAll('[data-src]').forEach(el => el.classList.toggle('active', el.dataset.src === state.resultFilterSource));
   };
-  frame.onload = () => finish(true);
-  setTimeout(() => finish(true), 4500);
-  frame.src = url;
+  $('#resultBody').innerHTML = `<div class="grid">${state.results.map((m, i) => renderCard(m, i)).join('')}</div>`;
 }
-function wvRefresh(){ if(!wvState.url) return; loadWebViewPreview(wvState.url); }
-function copyWvUrl(){
-  if(!wvState.url) return;
-  navigator.clipboard.writeText(wvState.url).then(() => toast('✅ 链接已复制')).catch(() => prompt('手动复制链接：', wvState.url));
-}
-function openWvDirect(){
-  if(!wvState.url) return;
-  window.open(wvState.url, '_blank', 'noopener');
-  hideWvTip(); toast('已在新窗口打开目标网址');
+/* 直达平台搜索页（备用入口：解析失败时可手动去官方站看） */
+function openWebSource(provider){
+  const kw = state.keyword || $('#kw').value.trim(); if(!kw) return toast('请先输入关键词');
+  const url = 'https://so.iqiyi.com/so/q_' + encodeURIComponent(kw);
+  window.open(url, '_blank', 'noopener');
 }
 
 function renderCard(m, idx){
@@ -336,7 +374,33 @@ async function fetchWithProxies(targetUrl, timeout = 12000){
   return null;
 }
 async function fetchMovieDetail(m){
-  if(!m || !m.vod_id) return null;
+  if(!m) return null;
+  // App 视频源：让服务端解析平台官方流，拿到 m3u8/mp4 直接喂给播放器
+  if(m._appItems && m._appItems.length){
+    // 多通道并行解析：谁先出直链用谁，避免第一条失效把整张卡片拖死
+    const attempts = m._appItems.map(it => fetchAppResolve(it).then(j => ({ j, it })).catch(() => null));
+    let first = null;
+    try{
+      first = await Promise.any(attempts.map(p => p.then(x => {
+        if(x && x.j && x.j.ok && x.j.url) return x;
+        throw new Error('resolve failed');
+      })));
+    }catch(e){ first = null; }
+    if(first){
+      const { j, it } = first;
+      const name = (j.name || it.name || 'App源') + '·直连';
+      const playUrl = (j.type === 'hls' && !/\.m3u8(\?|#|$)/i.test(j.url)) ? (j.url + '#.m3u8') : j.url;
+      return {
+        vod_play_url: '正片$' + playUrl,
+        vod_play_from: name,
+        vod_pic: m.vod_pic, vod_content: m.vod_content,
+        vod_year: m.vod_year, vod_remarks: m.vod_remarks,
+        _source: j.name || it.name || 'App源'
+      };
+    }
+    return null;
+  }
+  if(!m.vod_id) return null;
   const candidates = (m._allSources && m._allSources.length)
     ? m._allSources : (m._source ? [m._source] : []);
   let got = null;
@@ -387,7 +451,7 @@ function openMovie(m, opts){
   state.current = m;
   state.lines = parseLines(m);
   // 搜索接口列表不带播放地址：需要按 vod_id 拉详情（关键修复）
-  const needDetail = !state.lines.length && m.vod_id;
+  const needDetail = !state.lines.length && (m.vod_id || (m._appItems && m._appItems.length));
   if(!state.lines.length && !needDetail){ toast('该资源没有可播放的线路'); }
   state.lineIdx = Math.max(0, Math.min(opts.lineIdx || 0, state.lines.length - 1));
   state.epIdx   = opts.epIdx || 0;
@@ -730,24 +794,25 @@ function playVideo(url){
     if(window.Hls && Hls.isSupported()){
       const buildHls = (viaProxy) => {
         const cfg = {
-          maxBufferLength        : 60,
-          maxMaxBufferLength     : 180,
-          maxBufferSize          : 80 * 1000 * 1000,
+          maxBufferLength        : 30,
+          maxMaxBufferLength     : 120,
+          maxBufferSize          : 60 * 1000 * 1000,
           backBufferLength       : 30,
-          manifestLoadingTimeOut : 20000,
-          manifestLoadingMaxRetry: 4,
-          manifestLoadingRetryDelay: 800,
-          levelLoadingTimeOut    : 20000,
+          manifestLoadingTimeOut : 15000,
+          manifestLoadingMaxRetry: 3,
+          manifestLoadingRetryDelay: 600,
+          levelLoadingTimeOut    : 15000,
           levelLoadingMaxRetry   : 4,
-          levelLoadingRetryDelay : 800,
-          fragLoadingTimeOut     : 30000,
+          levelLoadingRetryDelay : 600,
+          fragLoadingTimeOut     : 25000,
           fragLoadingMaxRetry    : 6,
-          fragLoadingRetryDelay  : 800,
+          fragLoadingRetryDelay  : 600,
           enableWorker          : true,
           lowLatencyMode        : false,
+          startFragPrefetch     : true,
           startLevel            : -1,
           capLevelToPlayerSize  : true,
-          abrEwmaDefaultEstimate: 800000
+          abrEwmaDefaultEstimate: 1000000
         };
         // 走代理时清单/分片/密钥统一经同源代理转发，规避跨域
         if(viaProxy){ cfg.pLoader = ProxyLoader; cfg.fLoader = ProxyLoader; cfg.keyLoader = ProxyLoader; }
