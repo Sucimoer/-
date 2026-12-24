@@ -1,6 +1,3 @@
-/* =========================================
- *  澪鸢 AI 助手逻辑 (全能指令管家版)
- * ========================================= */
 (function () {
   'use strict';
 
@@ -22,7 +19,6 @@
   let currentRequestSeq = 0;
   let activePlayTimer = null;
 
-  /* ═══════════ 云端大模型配置持久化（本地 + 云端）═══════════ */
   const LLM_CFG_KEY    = 'lingyuan_ai_llm_cfg_v1';
   const LLM_PRESET_KEY = 'lingyuan_ai_llm_presets_v1';
 
@@ -79,7 +75,7 @@
     chips.innerHTML = QUICK_CHIPS.map(t =>
       `<button class="ai-chip" data-chip="${t}">${t}</button>`
     ).join('');
-    
+
     chips.querySelectorAll('.ai-chip').forEach(el => {
       el.addEventListener('click', () => sendText(el.dataset.chip));
     });
@@ -280,7 +276,6 @@
     });
   })();
 
-  /* ═══════════ 云端同步 ═══════════ */
   function canUseCloud() {
     try {
       if (typeof currentUser === 'undefined' || !currentUser) return false;
@@ -448,14 +443,13 @@
     }
   }
 
-
   function cleanSearchKeyword(kw) {
     if (!kw) return '';
     return kw
       .replace(/类似|类似于|像|差不多的|推荐|好看的|关于|一部|有什么|来点|想看/g, '')
       .replace(/的(动漫|电影|电视剧|作品|资源|片子|剧)/g, '')
       .replace(/《|》|「|」|\[|\]|“|”|\(|\)/g, '')
-      .replace(/第[一二三四五六七八九十百千万\d]+[集话期]/g, '') 
+      .replace(/第[一二三四五六七八九十百千万\d]+[集话期]/g, '')
       .replace(/[\d]+集/g, '').replace(/[\d]+话/g, '')
       .replace(/\s+/g, ' ').trim();
   }
@@ -463,11 +457,10 @@
   function aiAutoPlay(keyword, episode) {
     if (typeof quickSearch !== 'function') return;
     if (activePlayTimer) clearInterval(activePlayTimer);
-    
+
     addBot('正在为你搜索《' + keyword + '》' + (episode ? '，并准备播放第 ' + episode + ' 集…' : '…'));
     quickSearch(keyword);
-    
-    // 【优化】core.js 搜索完成后会派发 lingyuan:searchdone，即时开播；轮询仅作兜底
+
     let attempts = 0;
     let opened = false;
 
@@ -475,11 +468,11 @@
       if (opened) return;
       if (typeof state === 'undefined' || !state.results || !state.results.length) return;
       opened = true;
-      
+
       const firstMovie = state.results[0];
       const lines = typeof parseLines === 'function' ? parseLines(firstMovie) : [];
       let targetLine = 0, targetEp = 0;
-      
+
       if (episode && lines.length > 0) {
         let epNum = parseInt(episode);
         if (isNaN(epNum)) {
@@ -488,7 +481,7 @@
             if (String(episode).includes(k)) { epNum = numMap[k]; break; }
           }
         }
-        
+
         let found = false;
         if (epNum && !isNaN(epNum)) {
           if (lines[0] && lines[0].episodes[epNum - 1]) {
@@ -507,7 +500,7 @@
         }
         if (!found) addBot('⚠️ 未精确找到第 ' + episode + ' 集，默认从第一集开始播放。');
       }
-      
+
       if (typeof openMovie === 'function') {
         openMovie(firstMovie, { lineIdx: targetLine, epIdx: targetEp });
         addBot('✅ 已为你打开《' + firstMovie.vod_name + '》并开始播放。');
@@ -551,22 +544,21 @@
       };
     }
 
-    // 【修复】裸“看/看看XX”容易误触发点播，现在“看”必须带《》；“播放/打开”保持兼容
     const playMatch = t.match(/(?:播放|打开)\s*《?([^》]+?)》?(?:\s*第([一二三四五六七八九十百千万\d]+)季)?(?:\s*第([一二三四五六七八九十百千万\d]+)[集话])?\s*$|^看\s*《([^》]+)》/);
     if (playMatch) {
       let rawName = (playMatch[1] || playMatch[4] || '').trim();
       const season = playMatch[2] ? `第${playMatch[2]}季` : '';
       const episode = playMatch[3];
-      
+
       if (rawName && rawName !== '继续' && !/^(继续|暂停|停止)/.test(rawName) && rawName !== '播放') {
         let keyword = cleanSearchKeyword(rawName);
         if (season && !keyword.includes(season)) {
           keyword += season;
         }
-        
+
         let finalEpisode = episode;
         if (!finalEpisode && season) finalEpisode = '1';
-        
+
         return { type: 'play_episode', keyword: keyword, episode: finalEpisode };
       }
     }
@@ -642,7 +634,7 @@
 
   async function callOneModel(preset, text, signal, seq) {
     let searchContext = '';
-    
+
     if (/deepseek\.com/i.test(preset.url) && preset.key) {
       try {
         const results = await deepseekSearchWithKey(text, preset, 5, signal);
@@ -688,12 +680,12 @@
     raw = raw.replace(/```json/gi, '').replace(/```/g, '').trim();
     const start = raw.indexOf('{'), end = raw.lastIndexOf('}');
     if (start !== -1 && end !== -1) raw = raw.substring(start, end + 1);
-    
+
     try {
       return JSON.parse(raw);
     } catch (e) {
       console.warn('[AI] 模型 ' + preset.model + ' 返回了非标 JSON，尝试修复...', raw);
-      
+
       try {
         let fixedRaw = raw
           .replace(/\n/g, '\\n')
@@ -702,9 +694,9 @@
           .replace(/'\s*([,}])/g, '"$1');
         return JSON.parse(fixedRaw);
       } catch (e2) {
-        return { 
-          action: 'chat', 
-          reply: '⚠️ ' + preset.model + ' 格式解析失败，以下是它的原始回复：\n' + raw 
+        return {
+          action: 'chat',
+          reply: '⚠️ ' + preset.model + ' 格式解析失败，以下是它的原始回复：\n' + raw
         };
       }
     }
@@ -820,7 +812,7 @@
     if (activePresets.length > 1) {
       addBot('⚡ ' + activePresets.length + ' 个模型正在各自独立搜索并分析中…');
     }
-    
+
     const tasks = activePresets.map(p =>
       callOneModel(p, text, signal, seq).catch(err => {
         if (err.name === 'AbortError') throw err;
@@ -888,7 +880,7 @@
   function executeAction(action, replyText, value) {
     const v = document.getElementById('video');
     if (replyText) addBot(replyText);
-    
+
     switch(action) {
       case 'next': if (typeof playNextEpisode === 'function') playNextEpisode(); break;
       case 'prev': if (typeof state !== 'undefined' && typeof playEpisode === 'function') playEpisode(state.lineIdx, Math.max(0, state.epIdx - 1)); break;
@@ -898,21 +890,21 @@
       case 'pause': if (v && !v.paused) v.pause(); break;
       case 'play': if (v && v.paused) v.play().catch(()=>{}); break;
       case 'settings': if (typeof togglePanel === 'function') togglePanel(); break;
-      
-      case 'setVolume': 
-        if (v && typeof value === 'number') v.volume = Math.max(0, Math.min(1, value)); 
+
+      case 'setVolume':
+        if (v && typeof value === 'number') v.volume = Math.max(0, Math.min(1, value));
         break;
-      case 'volumeUp': 
-        if (v) v.volume = Math.min(1, v.volume + 0.1); 
+      case 'volumeUp':
+        if (v) v.volume = Math.min(1, v.volume + 0.1);
         break;
-      case 'volumeDown': 
-        if (v) v.volume = Math.max(0, v.volume - 0.1); 
+      case 'volumeDown':
+        if (v) v.volume = Math.max(0, v.volume - 0.1);
         break;
-        
+
       case 'seek':
         if (v && typeof value === 'number') v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + value));
         break;
-        
+
       case 'setSpeed':
         if (v && typeof value === 'number') v.playbackRate = value;
         break;

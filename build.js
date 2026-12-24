@@ -1,13 +1,3 @@
-// 澪鸢 构建脚本：给静态资源生成 .br / .gz 预压缩包
-//
-// 为什么不在请求时压缩：Render 免费实例只有 0.1 CPU，实时压缩会让每个请求多几百毫秒，
-// 反而更慢。构建时压一次，运行时直接吐文件，成本为零。
-//
-// 用法：
-//   node build.js            # 增量：只处理没有压缩包、或源文件更新过的
-//   node build.js --force    # 全部重压
-//
-// 输出：与源文件同目录的 xxx.js.br / xxx.js.gz（已被 .gitignore 忽略，不进仓库）
 'use strict';
 
 const fs = require('fs');
@@ -18,7 +8,6 @@ const ROOT = __dirname;
 const FORCE = process.argv.includes('--force');
 const EXTS = new Set(['.html', '.js', '.css', '.json', '.webmanifest', '.txt', '.xml', '.svg']);
 const SKIP_DIRS = new Set(['node_modules', '.git', '.github', '.idea', '.vscode', '.cache', 'runtime']);
-// 这些文件浏览器永远不会请求，压缩了也没人用，只会多出一堆 .br/.gz
 const SKIP_FILES = new Set([
   'server.js', 'build.js', 'package.json', 'package-lock.json',
   'render.yaml', 'proxy-allowlist.json', 'proxy-allowlist.local.json'
@@ -27,7 +16,7 @@ const SKIP_FILES = new Set([
 function walk(dir, out) {
   for (const name of fs.readdirSync(dir)) {
     if (SKIP_DIRS.has(name) || SKIP_FILES.has(name)) continue;
-    if (name.charAt(0) === '_') continue;                 // 下划线开头 = 本地开发文件，不压缩也不上线
+    if (name.charAt(0) === '_') continue;
     const p = path.join(dir, name);
     const st = fs.statSync(p);
     if (st.isDirectory()) walk(p, out);
@@ -36,14 +25,10 @@ function walk(dir, out) {
   return out;
 }
 
-// 压缩率太差（比如已经压缩过的 .svg 或极小文件）就没必要存，免得占体积
 function worthIt(rawSize, packedSize) {
   return rawSize >= 1024 && packedSize < rawSize * 0.95;
 }
 
-// 判断压缩包是否需要重建：直接"解开压缩包、和源码逐字节比对"，
-// 不再靠修改时间。原因：git 检出/网页上传都会改写文件时间戳，
-// 时间戳新旧并不可信，一旦误判就会发生"源码改了、线上还发旧压缩包"。
 const crypto = require('crypto');
 
 function sha1(buf) {
@@ -57,9 +42,9 @@ function needsRebuild(src, target, srcBuf) {
   try {
     packed = fs.readFileSync(target);
   } catch (e) {
-    return true;                       // 没有压缩包，必须生成
+    return true;
   }
-  if (!packed.length) return true;     // 空文件，必须重建
+  if (!packed.length) return true;
 
   let plain;
   try {
@@ -67,10 +52,10 @@ function needsRebuild(src, target, srcBuf) {
       ? zlib.brotliDecompressSync(packed)
       : zlib.gunzipSync(packed);
   } catch (e) {
-    return true;                       // 压缩包损坏，重建
+    return true;
   }
 
-  return sha1(plain) !== sha1(srcBuf); // 内容一致就跳过，不一致才重压
+  return sha1(plain) !== sha1(srcBuf);
 }
 
 const files = walk(ROOT, []);
@@ -80,7 +65,6 @@ for (const file of files) {
   const buf = fs.readFileSync(file);
   rawTotal += buf.length;
 
-  // brotli：质量 11 太慢，质量 9 在构建阶段完全够用
   if (needsRebuild(file, file + '.br', buf)) {
     const br = zlib.brotliCompressSync(buf, {
       params: {

@@ -1,52 +1,25 @@
-/* 澪鸢 · 播放加速层  net-boost.js
- * 新增文件（2026-12-11）。不改任何既有页面/业务逻辑，全部靠「挂载」生效。
- * ---------------------------------------------------------
- * 实测结论（2026-12-11，营口 → yingshi.onrender.com）
- *   1. 经 /proxy 的链路：单条 HTTP/2 连接 ≈ 0.35–0.45 Mbps；同一条 h2 连接开 4 条流也不涨
- *   2. 片源 CDN 直连：单连接 ≈ 0.7–1.3 Mbps；3–4 条独立连接 ≈ 2.0–2.3 Mbps
- *   3. 片源码率普遍 0.8–1.3 Mbps —— 一条连接的速度刚好≈片源码率，
- *      缓冲被慢慢吃空 → 转 1–2 秒圈 → 追平 → 再吃空。卡的是链路，不是播放器性能。
- *
- * 因此本文件做的事：
- *   A. 预取并行：播第 i 段时，后台已经在下 i+1 ~ i+5 段（最多 6 条连接同时下）。
- *      hls.js 默认一段一段串行取，每一段都要空等一次 RTT；预取把这段等待叠起来用。
- *   B. 大分片按 Range 拆 3 路并行（≥900KB 才拆），起播更快、单段不容易被一条连接拖死。
- *   C. 真实带宽测量 → 自动压 autoLevelCapping：带宽不够时先降清晰度，而不是转圈；
- *      同时把真实耗时写回 hls.js 的 stats，ABR 才不是瞎猜。连续「段下载慢于段时长」还会硬性降一档。
- *   D. 通道择优（v2 新增）：片源 CDN 能直连就直连（少一跳 Render、省掉 ~1.6s TTFB），
- *      直连被墙 / 没开 CORS 就自动改走代理，并按域名记住结论，只试一次不反复浪费。
- *   E. 两个小修：
- *      · proxyUrl 二次包裹（原来回退代理会变成 /proxy?url=<本站 /proxy?url=…>，
- *        服务端直接 403 —— 也就是说「直连失败自动转代理」这条路其实一直没通）
- *      · 转圈遮罩延迟 0.5s 才出现，几百毫秒的抖动不再闪一下
- *
- * 可调参数在下面的 CFG 里，默认值按实测取的，不用改也能用。
- */
 (function () {
   'use strict';
 
   if (window.__netBoost) return;
 
   var CFG = {
-    maxConn: 6,               // 同时下载的分片数（实测 4 路 ≈281KB/s、8 路 ≈616KB/s，取 6 折中）
-    prefetchAhead: 5,         // 向后预取几段（配合页面 60s 缓冲，把水位堆厚）
-    splitMin: 900 * 1024,     // 单段超过这个大小才做 Range 拆分
-    splitParts: 3,            // 拆几路
-    cacheBytes: 192 * 1024 * 1024, // 预取缓存上限（内存）
-    reqTimeout: 25000,        // 单条请求超时
-    probeTimeout: 4000,       // 「第一次试直连」的超时：被墙的源要快速失败，不能干等 25 秒
-    capSafety: 0.78,          // 只用掉实测带宽的 78% 来选码率
-    directFirst: true,        // 直连片源优先，失败自动回退代理
-    shardHosts: []            // 可选：多域名分流，例 ['https://p2.你的域名.com']（见交付说明）
+    maxConn: 6,
+    prefetchAhead: 5,
+    splitMin: 900 * 1024,
+    splitParts: 3,
+    cacheBytes: 192 * 1024 * 1024,
+    reqTimeout: 25000,
+    probeTimeout: 4000,
+    capSafety: 0.78,
+    directFirst: true,
+    shardHosts: []
   };
 
   var now = (window.performance && performance.now)
     ? function () { return performance.now(); }
     : function () { return Date.now(); };
 
-  /* =========================================================
-   * 0. 代理地址：幂等（修掉「代理套代理」）
-   * =======================================================*/
   function isProxied(u) {
     try {
       var a = new URL(u, location.href);
@@ -56,8 +29,8 @@
 
   var shardTick = 0;
   function toProxy(u) {
-    if (isProxied(u)) return u;                       // 已经是本站代理，原样返回
-    if (!/^https?:/i.test(u)) return u;               // blob: / data: / magnet: 不代理
+    if (isProxied(u)) return u;
+    if (!/^https?:/i.test(u)) return u;
     var origin = location.origin;
     if (!origin || origin === 'null' || !/^https?:/i.test(origin)) return u;
     var hosts = CFG.shardHosts;
@@ -68,16 +41,8 @@
     return origin + '/proxy?url=' + encodeURIComponent(u);
   }
 
-  /* =========================================================
-   * 0.5 通道择优：直连 / 代理，自动选、按域名记住
-   * ---------------------------------------------------------
-   * 片源 CDN 若带 Access-Control-Allow-Origin: *（不少源都有），直连比绕 Render
-   * 少一跳：TTFB 从 ~1.6s 降到 0.2–0.3s，而且不占 Render 那台小机器的出口。
-   * 被墙 / 没开 CORS 的源直连会报 TypeError 或很快超时，这时就永久改走代理。
-   * 结论存在 sessionStorage，换片、刷新都不再重复试错。
-   * =======================================================*/
-  var hostMode = {};    // host -> 'direct' | 'proxy'
-  var hostSpeed = {};   // host -> { d: 直连平均 KB/ms, p: 代理平均 KB/ms }
+  var hostMode = {};
+  var hostSpeed = {};
 
   try {
     var saved = JSON.parse(sessionStorage.getItem('nbHostMode') || '{}');
@@ -94,7 +59,7 @@
 
   function knownMode(u) {
     var h = hostOf(u);
-    if (h && /(^|\.)mgtv\.com(:\d+)?$/i.test(h)) return 'proxy'; // 芒果 CDN 只认 mgtv Referer，浏览器直连必 400
+    if (h && /(^|\.)mgtv\.com(:\d+)?$/i.test(h)) return 'proxy';
     return h ? hostMode[h] : 'proxy';
   }
 
@@ -128,9 +93,6 @@
     else rec.p = rec.p ? rec.p * 0.6 + rate * 0.4 : rate;
   }
 
-  /* =========================================================
-   * 1. 预取缓存（按 URL 存 ArrayBuffer，超量丢最旧的）
-   * =======================================================*/
   var cache = new Map();
   var cacheOrder = [];
   var cacheBytes = 0;
@@ -153,17 +115,14 @@
     cache.clear(); cacheOrder.length = 0; cacheBytes = 0;
   }
 
-  /* =========================================================
-   * 2. 清单登记：认出分片列表，才谈得上预取后面的段
-   * =======================================================*/
-  var playlists = [];   // { url, segs[], index: Map, vod: bool }
+  var playlists = [];
 
   function resolveUri(base, u) {
     try { return new URL(u, base).href; } catch (e) { return u; }
   }
 
   function registerPlaylist(url, text) {
-    if (!text || !/#EXTINF/i.test(text)) return;          // 主清单没有分片
+    if (!text || !/#EXTINF/i.test(text)) return;
     var vod = /#EXT-X-ENDLIST/i.test(text);
     var lines = text.split(/\r?\n/);
     var segs = [];
@@ -176,7 +135,7 @@
     var rec = { url: url, segs: segs, vod: vod, index: new Map() };
     for (var j = 0; j < segs.length; j++) rec.index.set(segs[j], j);
     for (var k = playlists.length - 1; k >= 0; k--) {
-      if (playlists[k].url === url) playlists.splice(k, 1);   // 同一清单重挂时替换
+      if (playlists[k].url === url) playlists.splice(k, 1);
     }
     playlists.push(rec);
     while (playlists.length > 6) playlists.shift();
@@ -189,10 +148,7 @@
     return null;
   }
 
-  /* =========================================================
-   * 3. 带宽测量
-   * =======================================================*/
-  var bpsEwma = 0;      // bits / s
+  var bpsEwma = 0;
 
   function noteSample(bytes, ms) {
     if (!bytes || !ms || ms < 60) return;
@@ -201,9 +157,6 @@
     if (window.NetBoost) window.NetBoost.bps = Math.round(bpsEwma);
   }
 
-  /* 上面这个是「单条连接」的测速。4 条连接同时下载时，单条只有总带宽的 1/4，
-     拿它去选码率会严重低估。所以再统计一个「所有连接每秒真的收了多少字节」的
-     聚合带宽，选清晰度以它为准。 */
   var aggBytes = 0;
   var aggT0 = now();
   var aggEwma = 0;
@@ -226,9 +179,6 @@
     return bpsEwma ? bpsEwma * Math.min(CFG.maxConn, 4) * 0.85 : 0;
   }
 
-  /* =========================================================
-   * 4. 下载：单请求 / Range 拆分，全部带首字节时间
-   * =======================================================*/
   function httpErr(res) {
     var e = new Error('HTTP ' + res.status);
     e.code = res.status;
@@ -238,7 +188,7 @@
 
   function request(url, range, forcedMode) {
     var mode = forcedMode || channelOf(url);
-    var probing = (mode === 'direct') && !knownMode(url);   // 还没验证过直连 → 短超时快速试错
+    var probing = (mode === 'direct') && !knownMode(url);
     var limit = probing ? CFG.probeTimeout : CFG.reqTimeout;
     var ctrl = new AbortController();
     var timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, limit);
@@ -249,14 +199,12 @@
     function again() {
       if (mode !== 'direct' || !CFG.directFirst) return null;
       if (forcedMode === 'proxy') return null;
-      setMode(url, 'proxy');                 // 记住结论，后面不再试
+      setMode(url, 'proxy');
       return request(url, range, 'proxy');
     }
 
     return fetch(channelUrl(url), init).then(function (res) {
       if (probing && res.ok) {
-        // 直连探测只限制「多久拿到响应头」，数据体按正常超时算，
-        // 否则慢一点但能通的直连会被 4 秒误杀
         clearTimeout(timer);
         timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, CFG.reqTimeout);
       }
@@ -267,7 +215,7 @@
         if (r2) { try { res.body && res.body.cancel(); } catch (e) {} return r2; }
         throw httpErr(res);
       }
-      if (mode === 'direct') setMode(url, 'direct');   // 直连验证通过
+      if (mode === 'direct') setMode(url, 'direct');
       return { res: res, t0: t0, timer: timer, ctrl: ctrl, mode: mode };
     }, function (err) {
       clearTimeout(timer);
@@ -277,7 +225,6 @@
     });
   }
 
-  /* 边读边记首字节时间，顺便把进度喂给 hls.js（有了进度它就不会误判超时） */
   function readBody(res, t0, onProgress, st) {
     if (!res.body || !res.body.getReader) {
       return res.arrayBuffer().then(function (buf) {
@@ -327,7 +274,7 @@
 
   function rangeFetch(url, start, end) {
     return request(url, [start, end]).then(function (r) {
-      if (r.res.status !== 206) {          // 源站/代理没按 Range 回，整段重取更稳
+      if (r.res.status !== 206) {
         clearTimeout(r.timer);
         try { r.ctrl.abort(); } catch (e) {}
         try { r.res.body && r.res.body.cancel(); } catch (e) {}
@@ -353,7 +300,7 @@
     return Promise.all(jobs).then(function (chunks) {
       var bytes = 0, i;
       for (i = 0; i < chunks.length; i++) bytes += chunks[i].byteLength;
-      if (bytes !== total) return wholeFetch(url);      // 尺寸对不上，退回单连接
+      if (bytes !== total) return wholeFetch(url);
       var out = new Uint8Array(total);
       var off = 0;
       for (i = 0; i < chunks.length; i++) {
@@ -368,7 +315,7 @@
     });
   }
 
-  var warmGets = 0;   // 起播阶段的前几段：小段也拆开抢速度，之后按大小走
+  var warmGets = 0;
 
   function fetchSegment(url, onProgress) {
     var t0 = now();
@@ -377,12 +324,9 @@
       var len = Number(res.headers.get('content-length') || 0);
       var canRange = /bytes/i.test(String(res.headers.get('accept-ranges') || ''));
       var eager = warmGets < 3;
-      // 只有走「本站代理」（同源）才能加 Range 头；直连片源时自定义 Range 头会触发
-      // CORS 预检（OPTIONS），片源 CDN 一般不放行 → 拆分反而全失败，所以直连不拆。
       var canSplit = (r.mode !== 'direct') && canRange;
       if (CFG.splitParts > 1 && canSplit &&
           (len > CFG.splitMin || (eager && len > 200 * 1024))) {
-        // 段够大（或还在起播阶段）：丢掉这条单连接，改 3 路并行
         warmGets++;
         clearTimeout(r.timer);
         try { r.ctrl.abort(); } catch (e) {}
@@ -399,10 +343,7 @@
     });
   }
 
-  /* =========================================================
-   * 5. 调度：全局并发上限 + 优先级（1 = 播放器正等着，3 = 预取）
-   * =======================================================*/
-  var tasks = new Map();   // url -> { url, prio, seq, promise, resolve, reject }
+  var tasks = new Map();
   var queue = [];
   var active = 0;
   var seqNo = 0;
@@ -447,7 +388,7 @@
 
   function prefetchAhead(url) {
     var pl = findPlaylist(url);
-    if (!pl || !pl.vod) return;                     // 直播清单不预取
+    if (!pl || !pl.vod) return;
     var i = pl.index.get(url);
     if (i == null) return;
     for (var k = 1; k <= CFG.prefetchAhead; k++) {
@@ -458,22 +399,12 @@
     }
   }
 
-  /* 换片/换线时把还在排队的任务清掉，别占着连接 */
   function dropQueue() {
     queue.length = 0;
     tasks.forEach(function (t) { try { t.reject(new Error('cancelled')); } catch (e) {} });
     tasks.clear();
   }
 
-  /* =========================================================
-   * 6. hls.js 自定义 Loader
-   * ---------------------------------------------------------
-   * 注意：hls.js 1.5 会把「loader.stats」直接挂到 frag.stats 上（frag.stats = loader.stats），
-   * 并且主动去读 frag.stats.loading.start 做放弃判据。所以自定义 loader 必须自己
-   * 维护 this.stats 这个对象（字段和官方 LoaderStats 一致），每次 load 就地重置+更新。
-   * 之前只把 stats 当参数传给 onSuccess、实例上没有 this.stats，
-   * 结果 hls 内部 _abandonRulesCheck 直接报 “Cannot read properties of undefined (reading 'loading')”。
-   * =======================================================*/
   function newStats() {
     return {
       aborted: false,
@@ -534,7 +465,6 @@
     var self = this;
     var st = resetStats(this.stats, t0);
 
-    // 非 http(s)：离线缓存的 blob:、data: 等，交回 hls.js 原生 loader
     if (!/^https?:/i.test(url)) {
       var fb = fallbackLoader(config);
       if (fb) return fb.load(context, config, callbacks);
@@ -545,7 +475,6 @@
     var isPlaylist = (type === 'manifest' || type === 'level' || /\.m3u8(\?|#|$)/i.test(url));
 
     if (isPlaylist) {
-      // 清单是命门：一次偶发的 502/超时就会让整部片子起不来，所以这里自己重试 2 次
       var attempt = 0;
       var runPlaylist = function () {
         attempt++;
@@ -578,11 +507,8 @@
       return runPlaylist();
     }
 
-    // 分片 / 初始化段 / 密钥
     var hit = cacheGet(url);
     if (hit) {
-      // 命中预取缓存：按实测带宽推定一个「合理耗时」上报，
-      // 否则 hls.js 会以为网速无限，ABR 反而去挑最高码率。
       var estMs = bpsEwma ? (hit.byteLength * 8 / bpsEwma) * 1000 : 300;
       var ms = Math.max(60, Math.min(estMs, 5000));
       st.loading.first = t0 + ms * 0.25;
@@ -598,8 +524,6 @@
       return;
     }
 
-    // 先登记「播放器正等着的这一段」（优先级 1），再去排后面的预取，
-    // 顺序反了会让起播这一段排在预取后面，起播反而变慢。
     var pending = getSegment(url, 1);
     prefetchAhead(url);
 
@@ -626,24 +550,19 @@
   };
 
   BoostLoader.prototype.abort = function () {
-    // 故意不中途取消：被 abort 的段多半是「缓冲满了」，留着继续下，
-    // 下次还要用就是缓存命中，比重新排队、重新握手划算得多。
   };
 
   BoostLoader.prototype.destroy = function () {
     this._dead = true;
   };
 
-  /* =========================================================
-   * 7. 挂载到 hls.js：注入 loader + 按实测带宽压码率
-   * =======================================================*/
   function hookInstance(hls) {
     var E = (window.Hls && window.Hls.Events) || {};
     if (!hls || !hls.on || !E.FRAG_LOADED) return;
 
     var lastCap = -999;
     var warned = false;
-    var forcedCap = -1;      // 硬性降档（有直接的「这一档跟不上」证据）
+    var forcedCap = -1;
     var slowStreak = 0;
     var fastStreak = 0;
 
@@ -659,7 +578,6 @@
       var levels = hls.levels || [];
       if (!levels.length) return;
 
-      // 单码率：改不了清晰度，只在控制台留个证据，方便判断是哪条线路慢
       if (levels.length < 2) {
         var br0 = levels[0].bitrate || 0;
         if (br0 && bps < br0 * 1.05 && !warned) {
@@ -670,7 +588,7 @@
         return;
       }
 
-      if (hls.autoLevelEnabled === false) return;   // 用户手选了清晰度就别抢方向盘
+      if (hls.autoLevelEnabled === false) return;
 
       var budget = bps * CFG.capSafety;
       var cap = -1;
@@ -683,8 +601,6 @@
       applyCap(cap);
     }
 
-    /* 「这一段下得比它播得还慢」是最硬的卡顿证据：连撞 2 次就硬降一档，
-       之后连续 4 段都很快再放开（不靠猜带宽）。 */
     function watchSlow(e, data) {
       var frag = data && data.frag;
       if (!frag) return;
@@ -727,9 +643,9 @@
 
     function BoostHls(cfg) {
       cfg = Object.assign({}, cfg || {});
-      cfg.pLoader = BoostLoader;      // 清单
-      cfg.fLoader = BoostLoader;      // 分片（预取挂在这里）
-      cfg.keyLoader = BoostLoader;    // 解密密钥
+      cfg.pLoader = BoostLoader;
+      cfg.fLoader = BoostLoader;
+      cfg.keyLoader = BoostLoader;
       var hls = new Real(cfg);
       hookInstance(hls);
       return hls;
@@ -744,9 +660,6 @@
     return true;
   }
 
-  /* =========================================================
-   * 8. 转圈遮罩：延迟 0.5 秒再出现（瞬时抖动不再闪）
-   * =======================================================*/
   function injectCss() {
     if (document.getElementById('boostCss')) return;
     var st = document.createElement('style');
@@ -757,16 +670,12 @@
     document.head.appendChild(st);
   }
 
-  /* =========================================================
-   * 9. 启动
-   * =======================================================*/
   function boot() {
     if (window.__netBoost) return;
     window.__netBoost = true;
 
     injectCss();
 
-    // proxyUrl 幂等化（search.js 里的同名函数）
     if (typeof window.proxyUrl === 'function' && !window.__proxyUrlFixed) {
       var raw = window.proxyUrl;
       window.proxyUrl = function (u) {
@@ -781,13 +690,10 @@
       cfg: CFG,
       clear: cacheClear,
       dropQueue: dropQueue,
-      /* 运行时切分流域名，不用改代码：
-         NetBoost.setShards(['https://p2.你的域名.com','https://p3.你的域名.com']) */
       setShards: function (list) {
         CFG.shardHosts = (list || []).filter(function (h) { return /^https?:\/\//i.test(h); });
         return CFG.shardHosts;
       },
-      /* 强制某个域名走直连 / 走代理（调试用）：NetBoost.setChannel('vip.ffzy-play8.com','direct') */
       setChannel: function (host, mode) {
         if (host) { hostMode[host] = (mode === 'direct' ? 'direct' : 'proxy'); saveHostMode(); }
       },
@@ -829,6 +735,6 @@
     }, 100);
   }
 
-  boot();                                   // CSS / proxyUrl / NetBoost 立即生效
-  whenHls(function () { installHls(); });    // Hls 就绪后再包一层
+  boot();
+  whenHls(function () { installHls(); });
 })();

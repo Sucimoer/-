@@ -1,19 +1,10 @@
-/* 澪鸢 · 账户数据与登录注册（从 core.js 拆出，加载顺序必须在本文件之前） */
-/* =========================================================
- *  ★ 账户数据持久化：本机永久镜像 + 云端合并同步
- *  目标：收藏 / 历史 / 搜索记录永久保留，任何一层失败都不丢数据
- *   1. 所有改动先写本机镜像（localStorage，按账户 id 分库，登出也不删），再推云端
- *   2. 云端数据与镜像「合并」：按 key 取并集、时间新的优先，不再整段覆盖
- *   3. 删除 / 清空留下墓碑与时间戳，避免其它设备把删掉的记录又合并回来
- *   4. 云端写入失败自动降级重试（兼容表结构缺列），并保留待同步标记
- * =======================================================*/
 const FAV_MAX    = 500;
 const HIS_MAX    = 600;
 const SEARCH_MAX = 200;
 const TOMB_MAX   = 500;
 
-let bucketReady = false;   // 首次加载完成前不向云端推送，避免“没读完就写空”
-let needSync    = false;   // 云端是否还有未同步的改动
+let bucketReady = false;
+let needSync    = false;
 let _pushTimer  = null;
 let _pushing    = false;
 let _pushAgain  = false;
@@ -75,17 +66,15 @@ function persistLocal(){
   if(!id) return false;
   let ok = writeMirror(id, bucketSnapshot());
   if(!ok){
-    // 空间不够时，先丢掉「删了也能重新生成」的搜索缓存再试一次，尽量别让收藏/历史丢
     try{ if(typeof searchCacheClear === 'function') searchCacheClear(); }catch(e){}
     ok = writeMirror(id, bucketSnapshot());
   }
   if(!ok && !_mirrorWarned){
-    _mirrorWarned = true;   // 只提示一次，避免每次点击都弹
+    _mirrorWarned = true;
     try{ if(typeof toast === 'function') toast('⚠️ 本机存储空间不足，这次的收藏/历史可能留不下来，建议清理一下浏览器空间'); }catch(e){}
   }
   if(ok) _mirrorWarned = false;
   if(ok && isLocalAccount()){
-    // 兼容旧版本：本地账户再写一份老格式，便于回退旧代码
     try{
       saveLocalData(userName(), {
         favorites: userBucket.favorites, history: userBucket.history,
@@ -121,8 +110,8 @@ function mergeList(a, b, opt){
     if(!it || typeof it !== 'object') return;
     const k = keyOf(it); if(!k) return;
     const ts = tsOf(it);
-    if(floor && ts && ts <= floor) return;                        // 这批记录已被「清空历史」作废
-    if(dead && dead.has(k) && (dead.get(k) || 0) >= ts) return;   // 已被单独删除
+    if(floor && ts && ts <= floor) return;
+    if(dead && dead.has(k) && (dead.get(k) || 0) >= ts) return;
     const prev = map.get(k);
     if(!prev || ts >= tsOf(prev)) map.set(k, it);
   });
@@ -255,7 +244,6 @@ async function loadUserData(){
   const metaAv = (currentUser.user_metadata && currentUser.user_metadata.avatar) || '';
   bucketReady = false;
 
-  // 1) 本机镜像先行：即使云端读不到，也绝不显示成空白
   let mirror = readMirror(id);
   if(!mirror && isLocalAccount()){
     try{
@@ -268,7 +256,6 @@ async function loadUserData(){
   userBucket = mirror || emptyBucket();
   if(!userBucket.avatar) userBucket.avatar = metaAv;
 
-  // 2) 云端数据合并进来（只增不减）
   if(!isLocalAccount()){
     if(!supabaseReady){
       needSync = true;
@@ -278,7 +265,6 @@ async function loadUserData(){
         userBucket = mergeBuckets(userBucket, cloud);
         if(!userBucket.avatar) userBucket.avatar = metaAv;
       }
-      // 读取失败也保留镜像数据；两种情况都标记待同步，把本机独有的部分补回云端
       needSync = true;
     }
   }
@@ -294,7 +280,6 @@ async function loadUserData(){
   refreshProfileIfOpen();
 }
 
-/* 网络恢复 / 回到前台 / 定时：把没同步上的改动补传，关页面前再落一次本机 */
 window.addEventListener('online', () => { if(currentUser && bucketReady) pushUserData(); });
 document.addEventListener('visibilitychange', () => {
   if(!document.hidden && currentUser && bucketReady && needSync) pushUserData();
@@ -303,8 +288,6 @@ window.addEventListener('pagehide', () => { if(currentUser) persistLocal(); });
 setInterval(() => {
   if(currentUser && bucketReady && needSync && !_pushing) pushUserData();
 }, 60000);
-
-/* loadUserData 已迁移到下方「账户数据持久化」区块（本机镜像 + 云端合并） */
 
 async function restoreSession(){
   const localName = getLocalSessionName();
@@ -357,7 +340,6 @@ function updateUserBtn(){
     btn.innerHTML = currentUser ? avatarInner(userAvatar()) : '👤';
     btn.title = currentUser ? userName() : '个人中心';
   }
-  // 手机端底部导航「我的」图标同步显示头像
   const navIc = document.getElementById('navUserIc');
   if(navIc){
     if(!navIc.dataset.defaultHtml) navIc.dataset.defaultHtml = navIc.innerHTML;
@@ -412,10 +394,6 @@ function movieKey(m){
   return String(((m && m.vod_name) || '') + '|' + ((m && m.vod_year) || '')).toLowerCase();
 }
 
-/* 收藏 / 历史只留「一条线路」的播放表，不再把全部数据源的整份播放地址塞进本地存储。
- * 原因：一部 46 集的剧单源约 2.7KB，多源合并能到 20KB+，600 条历史会直接顶爆 5MB 配额，
- * 结果就是「写不进去 → 刷新后收藏没了」。现在只存当前这条线路（够续播），
- * 单条超过 6000 字符时进一步退化成「只存当前这一集」，完整线路等打开详情时再按需补拉。 */
 const PLAY_SNAPSHOT_MAX = 6000;
 function slimPlaylist(m, preferIdx){
   const froms = String((m && m.vod_play_from) || '').split('$$$').filter(Boolean);
@@ -430,11 +408,9 @@ function slimPlaylist(m, preferIdx){
   let url = urls[idx] || '';
 
   if(url.length > PLAY_SNAPSHOT_MAX){
-    // ① 优先只留「当前正在看的那一集」
     const line = (state && state.current === m) ? state.lines[state.lineIdx] : null;
     const ep = line && line.episodes && line.episodes[state.epIdx];
     if(ep && ep.url) return { playFrom: from, playUrl: (ep.name || '正片') + '$' + ep.url, lineIdx: 0 };
-    // ② 没在播放就按分集下标截断，保证至少前面几集能用
     const parts = String(url).split('#');
     let acc = '';
     for(let i = 0; i < parts.length; i++){
@@ -449,7 +425,7 @@ function slimPlaylist(m, preferIdx){
 function getFavorites(){ return userBucket.favorites; }
 function isFavorite(key){ return getFavorites().some(f => f.key === key); }
 function favEntryFrom(m){
-  const slim = slimPlaylist(m, 0);   // 只留一条线路，体积从 20KB+ 降到 3KB 左右
+  const slim = slimPlaylist(m, 0);
   return {
     key:        movieKey(m),
     name:       m.vod_name || '未知影片',
@@ -474,13 +450,13 @@ function addFavorite(m){
     b.favorites = b.favorites.filter(f => f.key !== e.key);
     b.favorites.unshift(e);
     if(b.favorites.length > FAV_MAX) b.favorites.length = FAV_MAX;
-    b.removedFav = (b.removedFav || []).filter(x => x.key !== e.key);   // 重新收藏 → 撤销删除标记
+    b.removedFav = (b.removedFav || []).filter(x => x.key !== e.key);
   });
 }
 function removeFavorite(key){
   mutateBucket(b => {
     b.favorites = b.favorites.filter(f => f.key !== key);
-    b.removedFav = addTomb(b.removedFav, key);   // 留删除标记，避免其它设备合并时又还原
+    b.removedFav = addTomb(b.removedFav, key);
   });
 }
 function toggleCurrentFavorite(){
@@ -514,7 +490,7 @@ function recordHistory(){
   const ep = line && line.episodes[state.epIdx];
   if(!ep) return;
   const key = movieKey(m);
-  const slim = slimPlaylist(m, state.lineIdx);   // 只存当前线路（体积小、仍然能续播）
+  const slim = slimPlaylist(m, state.lineIdx);
   const entry = {
     key, name: m.vod_name || '未知影片', pic: m.vod_pic || '',
     year: m.vod_year || '', type: (m.type_name || '').split(',')[0] || '',
@@ -530,7 +506,7 @@ function recordHistory(){
     b.history = b.history.filter(h => h.key !== key);
     b.history.unshift(entry);
     if(b.history.length > HIS_MAX) b.history.length = HIS_MAX;
-    b.removedHis = (b.removedHis || []).filter(x => x.key !== key);     // 重新观看 → 撤销删除标记
+    b.removedHis = (b.removedHis || []).filter(x => x.key !== key);
   });
 }
 function removeHistoryAt(i){
@@ -546,7 +522,7 @@ function clearHistory(){
   if(!confirm('确定清空全部观看历史吗？')) return;
   mutateBucket(b => {
     b.history = [];
-    b.clearedHistoryAt = Date.now();   // 时间戳作废此前所有记录，其它设备也不会还原
+    b.clearedHistoryAt = Date.now();
     b.removedHis = [];
   });
   renderProfile();
@@ -801,7 +777,7 @@ async function submitAuth(){
 async function doLogout(){
   if(!confirm('确定退出当前账户吗？')) return;
   if(currentUser){
-    persistLocal();                                   // 先落本机镜像，退出也不丢
+    persistLocal();
     if(needSync && !isLocalAccount()) { try{ await pushUserData(); }catch(e){} }
   }
   if(isLocalMode() || (currentUser && currentUser.__local)){
@@ -1098,4 +1074,4 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-let toastEl;
+let toastEl;

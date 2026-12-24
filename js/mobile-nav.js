@@ -1,10 +1,3 @@
-/* =========================================================
- *  澪鸢 · 手机端底部导航与移动端交互（仅窄屏生效）
- *  底部导航：首页 / 推荐 / 我的
- *  - 首页：整屏轮播 Banner + 可拖动的 AI 悬浮球
- *  - 推荐：精选片单列表
- *  - 我的：个人中心（齿轮入口进入全屏设置页）
- * ========================================================= */
 (function(){
   'use strict';
 
@@ -46,14 +39,12 @@
     if(view === 'view-home') lastMainTab = 'home';
     else if(view === 'view-recommend') lastMainTab = 'recommend';
     else if(view === 'view-profile') lastMainTab = 'profile';
-    // 独立搜索页归属首页 Tab，不单独占用导航高亮
     return lastMainTab;
   }
 
   function syncNav(){
     syncRaf = 0;
     paintTab(computeTab());
-    // 手机端「离线缓存」作为个人中心内的子标签：隐藏资料卡，只保留离线内容
     document.body.classList.toggle('pf-offline', activeViewId() === 'view-profile' && currentPfTab() === 'offline');
   }
   function scheduleSync(){
@@ -65,7 +56,6 @@
     if(isPanelOpen() && typeof togglePanel === 'function') togglePanel();
   }
 
-  /* ==================== 推荐页 ==================== */
   function slides(){
     try{ return (typeof HERO_SLIDES !== 'undefined' && HERO_SLIDES.length) ? HERO_SLIDES : []; }
     catch(e){ return []; }
@@ -90,7 +80,6 @@
     }).join('');
   }
 
-  // 点推荐卡片：先按片名搜索，首个结果直接进入播放（与首页 Banner 点击一致）
   function openRecommend(i){
     var list = slides();
     var s = list[i]; if(!s) return;
@@ -106,7 +95,6 @@
   }
   window.openRecommend = openRecommend;
 
-  /* ==================== 底部导航入口 ==================== */
   window.mobileNav = function(tab){
     if(NAV_TABS.indexOf(tab) < 0) return;
 
@@ -144,7 +132,6 @@
     }
   };
 
-  /* ==================== 首页 Banner 左右滑动 ==================== */
   function initBannerSwipe(){
     var banner = $('homeBanner');
     if(!banner || banner.__swipeBound) return;
@@ -170,7 +157,6 @@
     }, { passive: true });
   }
 
-  /* ==================== AI 悬浮球：仅首页、可拖动、位置记忆 ==================== */
   var FAB_KEY = 'lingyuan_fab_pos_v1';
 
   function fabStored(){
@@ -244,7 +230,6 @@
 
     fab.addEventListener('pointercancel', function(){ drag = null; });
 
-    // 拖动结束后不要触发原本的点击展开
     fab.addEventListener('click', function(e){
       if(suppressClick){
         e.stopPropagation();
@@ -259,7 +244,6 @@
     });
   }
 
-  /* ==================== 手机端独立搜索页 ==================== */
   function isMobile(){
     try{ return window.matchMedia('(max-width: 720px)').matches; }catch(e){ return true; }
   }
@@ -320,12 +304,10 @@
   function initSearchPage(){
     var kw = $('kw');
     var homeBtn = $('btnSearch');
-    // 手机端点击首页搜索框：进入独立搜索页，不再弹下拉浮层
     if(kw){
       kw.addEventListener('focus', function(){ if(isMobile()) openSearchPage(); });
       kw.addEventListener('click', function(){ if(isMobile()) openSearchPage(); });
     }
-    // 首页「搜索」按钮：手机端先进入搜索页，桌面端保留原行为
     if(homeBtn){
       var orig = homeBtn.onclick;
       homeBtn.onclick = function(e){
@@ -339,7 +321,6 @@
         if(e.key === 'Enter'){ if(typeof hideSearchDrop === 'function') hideSearchDrop(); doSearchFromSearchPage(); }
       });
     }
-    // 结果页 / 详情页顶部搜索入口：点击进入独立搜索页
     ['resultsSearchTop', 'detailSearchTop'].forEach(function(id){
       var top = $(id); if(!top) return;
       var bar = top.querySelector('.m-search-bar') || top;
@@ -349,7 +330,6 @@
     });
   }
 
-  /* ==================== 初始化与视图同步 ==================== */
   function init(){
     initBannerSwipe();
     initDraggableFab();

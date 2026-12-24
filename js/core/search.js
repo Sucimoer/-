@@ -1,10 +1,7 @@
-/* 澪鸢 · 搜索与线路：结果规范化、聚合搜索、详情补拉、播放与下载 */
 function normalizeMovieName(s){
-  // 【修正】只合并"标题内容相同"的条目（跨源去重）：保留「第X季」、[电影解说]、~副标题 等区分性内容，
-  // 仅去掉年份括号与画质/格式后缀（同一作品的跨源写法差异）。
   return String(s || '').trim().replace(/\s+/g, ' ')
-    .replace(/[（(]\s*(?:19|20)\d{2}\s*[)）]/g, '')   // 去（2023）/(2023) 年份括号
-    .replace(/\s*(第[一二三四五六七八九十百\d]+季)/g, '$1') // 规整 " 第二季" -> "第二季"（跨源写法差异）
+    .replace(/[（(]\s*(?:19|20)\d{2}\s*[)）]/g, '')
+    .replace(/\s*(第[一二三四五六七八九十百\d]+季)/g, '$1')
     .replace(/（(?:高清|超清|完整版|全集|国语|粤语|中字|BD|HD|4K|1080P|720P|蓝光|重制|剧场版|OVA|SP)）/g, '')
     .replace(/\((?:HD|BD|4K|1080P|720P|Remastered|WEB)\)/gi, '')
     .replace(/(?:高清|超清|完整版|全集|国语|粤语|中字|BD|HD|4K|1080P|720P|蓝光)\s*$/gi, '')
@@ -42,7 +39,7 @@ async function doSearch(kw){
   const searchSignal = currentSearchController.signal;
 
   $('#kw').value = kw; state.keyword = kw; state.results = [];
-  state.resultFilterSource = ''; // 新搜索重置来源筛选，保留排序模式
+  state.resultFilterSource = '';
   state.resultSort = state.resultSort || 'relevance';
   hideSearchDrop(); addSearch(kw);
 
@@ -64,7 +61,6 @@ async function doSearch(kw){
     if(searchSignal.aborted) return;
     if(!state.keyword) return;
     let list = [...map.values()];
-    // 【修复】相关性兜底过滤：与关键词完全无关的条目一律不展示（防混入全站列表）
     const k = String(state.keyword || '').trim().toLowerCase();
     list = list.filter(m => relevanceScore(m, k) > 0);
     if(state.resultFilterSource){
@@ -90,7 +86,7 @@ async function doSearch(kw){
        </div>`;
     $('#resultBody').innerHTML = `<div class="grid">${state.results.map((m, i) => renderCard(m, i)).join('')}</div>`;
   }
-  
+
   function schedulePaint(){
     if(searchSignal.aborted) return;
     if(rafId) return;
@@ -100,7 +96,6 @@ async function doSearch(kw){
   $('#resultMeta').innerHTML = `<span>正在搜索 <b>${esc(kw)}</b> …</span>`;
   $('#resultBody').innerHTML = `<div class="loading"><div class="spinner"></div><span>正在从 ${total} 个资源站聚合搜索…</span></div>`;
 
-  // 【新功能】排序 / 来源筛选工具条（每次搜索重新绑定，闭包引用最新 paint）
   $('#resultMeta').onclick = function(e){
     const sortBtn = e.target.closest('[data-sort]');
     if(sortBtn){ state.resultSort = sortBtn.dataset.sort; paint(); return; }
@@ -118,7 +113,6 @@ async function doSearch(kw){
     (items || []).forEach(item => {
       if(!item || !item.vod_name) return;
 
-      // 【修复】相关性过滤：标题完全不含关键词的丢弃（防止某些源忽略 wd 返回全站列表混入无关内容）
       if(relevanceScore(item, k) <= 0) return;
 
       const kwSeasonMatch = kw.match(/第([一二三四五六七八九十0-9]+)季/);
@@ -126,28 +120,26 @@ async function doSearch(kw){
         const targetSeason = kwSeasonMatch[0];
         const itemSeasonMatch = item.vod_name.match(/第([一二三四五六七八九十0-9]+)季/);
         if (itemSeasonMatch && itemSeasonMatch[0] !== targetSeason) {
-          return; 
+          return;
         }
       }
 
       sourceHits.add(item._source);
-      // 【修复】合并 key 去掉年份：同一 IP 在不同源返回不同年份（2023/2026/空）时也能合并成一张卡
       const key = normalizeMovieName(item.vod_name);
       const old = map.get(key);
-      
-      if(!old){ 
+
+      if(!old){
         item._allSources = [item._source];
         item._sourceItems = {};
         item._sourceItems[item._source] = { vod_id: item.vod_id, vod_play_url: item.vod_play_url || '', vod_play_from: item.vod_play_from || '' };
-        map.set(key, item); 
+        map.set(key, item);
       } else {
         if(!old._allSources.includes(item._source)) old._allSources.push(item._source);
-        // 记录每个源自己的 vod_id 与线路（不同源 vod_id 不同，详情必须按各自 id 拉取）
         if(!old._sourceItems) old._sourceItems = {};
         if(!old._sourceItems[item._source]){
           old._sourceItems[item._source] = { vod_id: item.vod_id, vod_play_url: item.vod_play_url || '', vod_play_from: item.vod_play_from || '' };
         }
-        
+
         if(!old.vod_pic     && item.vod_pic)     old.vod_pic     = item.vod_pic;
         if(!old.vod_content && item.vod_content) old.vod_content = item.vod_content;
         if(!old.vod_score   && item.vod_score)   old.vod_score   = item.vod_score;
@@ -156,7 +148,7 @@ async function doSearch(kw){
 
         if (item.vod_play_url && item.vod_play_url.trim() !== '') {
           const itemFrom = item.vod_play_from || item._source || '未知线路';
-          
+
           if (!old.vod_play_url) {
             old.vod_play_url = item.vod_play_url;
             old.vod_play_from = itemFrom;
@@ -175,7 +167,6 @@ async function doSearch(kw){
     return (async () => {
       if (searchSignal.aborted) return;
       try {
-        // 【优化】传入 searchSignal：新搜索可立即掐断旧请求
         const items = await fetchOne(api, kw, 15000, searchSignal);
         if (searchSignal.aborted) return;
         mergeItems(items);
@@ -193,7 +184,6 @@ async function doSearch(kw){
   if(rafId){ cancelAnimationFrame(rafId); rafId = 0; }
   paint();
 
-  // 【新功能】搜索完成事件：供 AI 播放等模块即时感知（替代轮询）
   try{ window.dispatchEvent(new CustomEvent('lingyuan:searchdone', { detail: { keyword: kw, count: state.results.length } })); }catch(e){}
 
   if(!state.results.length){
@@ -203,12 +193,6 @@ async function doSearch(kw){
   }
 }
 
-
-
-/* =========================================================
- *  App 视频源模式：走服务端 /api/app/search 在平台数据库里搜索，
- *  点开卡片后 /api/app/resolve 解析出官方直链（m3u8/mp4）直接播放。
- * =======================================================*/
 async function fetchAppSearch(provider, kw, signal){
   const r = await fetch('/api/app/search?provider=' + encodeURIComponent(provider) + '&kw=' + encodeURIComponent(kw), { cache:'no-store', signal });
   const j = await r.json();
@@ -251,7 +235,6 @@ async function doWebSearch(kw){
   $('#resultMeta').innerHTML = `<span>正在平台数据库中搜索 <b>${esc(kw)}</b> …（${providers.length} 个通道）</span>`;
   $('#resultBody').innerHTML = `<div class="loading"><div class="spinner"></div><span>正在并发查询 ${providers.map(p => esc(p.name)).join('、')} …</span></div>`;
 
-  // 同一平台内按标题去重，平台之间同名作品合并成一张卡片（多通道备选）
   const map = new Map();
   const hits = new Set();
   let done = 0;
@@ -320,7 +303,6 @@ async function doWebSearch(kw){
   };
   $('#resultBody').innerHTML = `<div class="grid">${state.results.map((m, i) => renderCard(m, i)).join('')}</div>`;
 }
-/* 直达平台搜索页（备用入口：解析失败时可手动去官方站看） */
 function openWebSource(provider){
   const kw = state.keyword || $('#kw').value.trim(); if(!kw) return toast('请先输入关键词');
   const url = 'https://so.iqiyi.com/so/q_' + encodeURIComponent(kw);
@@ -346,16 +328,12 @@ function renderCard(m, idx){
     <div class="card-sub">${esc([year, type, score ? score + '分' : ''].filter(Boolean).join(' · '))}</div>
   </div>`;
 }
-/* =========================================================
- *  ★ 详情补拉（关键修复）：搜索接口的列表不带 vod_play_url，
- *    点开影片时若没有线路，按 vod_id 走 ac=detail 拿播放地址
- * =======================================================*/
-const _detailCache = new Map(); // 会话内缓存，避免重复请求
+const _detailCache = new Map();
 async function fetchWithProxies(targetUrl, timeout = 12000){
   const urlsToTry = [
     targetUrl,
-    `${location.origin}/proxy?url=${encodeURIComponent(targetUrl)}`, // 同源本地代理（node server.js）
-    `https://lingyuan-proxy.2169215579.workers.dev/?url=${encodeURIComponent(targetUrl)}` // 自建 worker 代理（2026-11-02 已修复拼写）
+    `${location.origin}/proxy?url=${encodeURIComponent(targetUrl)}`,
+    `https://lingyuan-proxy.2169215579.workers.dev/?url=${encodeURIComponent(targetUrl)}`
   ];
   const deadline = Date.now() + Math.min(timeout, 12000);
   for(const url of urlsToTry){
@@ -375,9 +353,7 @@ async function fetchWithProxies(targetUrl, timeout = 12000){
 }
 async function fetchMovieDetail(m){
   if(!m) return null;
-  // App 视频源：让服务端解析平台官方流，拿到 m3u8/mp4 直接喂给播放器
   if(m._appItems && m._appItems.length){
-    // 多通道并行解析：谁先出直链用谁，避免第一条失效把整张卡片拖死
     const attempts = m._appItems.map(it => fetchAppResolve(it).then(j => ({ j, it })).catch(() => null));
     let first = null;
     try{
@@ -407,7 +383,6 @@ async function fetchMovieDetail(m){
   for(const srcName of candidates){
     const api = APIS.find(a => a.name === srcName || a.id === srcName);
     if(!api || api.type === 'animegarden') continue;
-    // 【修复】不同源的 vod_id 不同：优先用合并时保存的该源自己的 vod_id
     const srcItem = m._sourceItems && m._sourceItems[srcName];
     const vid = srcItem && srcItem.vod_id ? srcItem.vod_id : m.vod_id;
     const cacheKey = api.id + '::d::' + vid;
@@ -421,7 +396,7 @@ async function fetchMovieDetail(m){
     if(item){
       item._source = api.name; item._sourceId = api.id;
       _detailCache.set(cacheKey, item);
-      mergeDetailIntoMovie(m, item); // 逐个源合并线路，最终卡片内多源可切换
+      mergeDetailIntoMovie(m, item);
       got = m;
     }
   }
@@ -429,7 +404,6 @@ async function fetchMovieDetail(m){
 }
 function mergeDetailIntoMovie(m, d){
   if(!d) return;
-  // 【修复】线路改为"追加"而非覆盖：合并卡里已有的其他源线路不丢失
   if(d.vod_play_url && !m.vod_play_url){
     m.vod_play_url  = d.vod_play_url;
     m.vod_play_from = d.vod_play_from || d._source || '未知线路';
@@ -450,7 +424,6 @@ function openMovie(m, opts){
   opts = opts || {};
   state.current = m;
   state.lines = parseLines(m);
-  // 搜索接口列表不带播放地址：需要按 vod_id 拉详情（关键修复）
   const needDetail = !state.lines.length && (m.vod_id || (m._appItems && m._appItems.length));
   if(!state.lines.length && !needDetail){ toast('该资源没有可播放的线路'); }
   state.lineIdx = Math.max(0, Math.min(opts.lineIdx || 0, state.lines.length - 1));
@@ -472,7 +445,7 @@ function openMovie(m, opts){
     $('#epGrid').innerHTML = `<div class="loading" style="grid-column:1/-1"><div class="spinner"></div><span>正在获取播放地址…</span></div>`;
     const wantEp = Math.max(0, parseInt(opts.epIdx) || 0);
     fetchMovieDetail(m).then(detail => {
-      if(state.current !== m) return; // 用户已切走
+      if(state.current !== m) return;
       if(!detail){
         $('#epGrid').innerHTML = `<div class="empty" style="grid-column:1/-1"><div class="big">⚠️</div><h3>获取播放地址失败</h3><p>该数据源可能已失效，换个片源试试</p></div>`;
         toast('获取播放地址失败，可能是该源已失效');
@@ -509,18 +482,16 @@ function parseLines(m){
   const urls  = String(m.vod_play_url  || '').split('$$$');
   const lines = [];
   froms.forEach((name, i) => {
-    if(isLineDisabled(name)) return; // 【暂停中的线路】全局跳过
+    if(isLineDisabled(name)) return;
     const raw = urls[i] || '';
-    // 分集命名：源里写了名字就用源的；没写就按「本线路内的第几集」顺延编号。
-    // 不能用线路下标 i —— 那样整条线路的集数会全叫「第N集」（N = 线路序号）。
     let epNo = 0;
     const nextEpName = () => '第' + (++epNo) + '集';
     const episodes = raw.split('#').map(seg => {
       const p = seg.split('$');
       if(p.length >= 2){
         const nm = p[0].trim();
-        const u  = p.slice(1).join('$').trim();   // 链接本身带 $ 也不会被截断
-        if(!u) return null;                        // 只丢「没有链接」的脏数据
+        const u  = p.slice(1).join('$').trim();
+        if(!u) return null;
         return { name: nm || nextEpName(), url: u };
       }
       const u = p[0].trim();
@@ -541,7 +512,6 @@ function renderLines(){
       ${esc(l.name || ('线路' + (i+1)))}
     </button>`).join('');
   const eps = state.lines[state.lineIdx]?.episodes || [];
-  // 【优化】超长剧集（>200 集）默认折叠，避免一次渲染几千个按钮拖慢页面
   const EP_PAGE = 200;
   const expanded = !!state._epExpanded || eps.length <= EP_PAGE;
   const shown = expanded ? eps : eps.slice(0, EP_PAGE);
@@ -563,7 +533,7 @@ function playEpisode(lineIdx, epIdx){
   const line = state.lines[lineIdx]; if(!line) return;
   const ep = line.episodes[epIdx]; if(!ep) return;
   state.lineIdx = lineIdx; state.epIdx = epIdx;
-  state._lineOkName = null; // 换线路/换集后重新评估"是否播放成功"
+  state._lineOkName = null;
   document.querySelectorAll('#epGrid .ep').forEach((el, k) => { el.classList.toggle('playing', k === epIdx); });
   document.querySelectorAll('.line-tab').forEach((el, k) => { el.classList.toggle('active', k === lineIdx); });
     updateVideoTitle(); playVideo(ep.url); recordHistory();
@@ -572,19 +542,12 @@ function playEpisode(lineIdx, epIdx){
 function hasNextEpisode(){ const line = state.lines[state.lineIdx]; return !!(line && (state.epIdx + 1) < line.episodes.length); }
 function playNextEpisode(){ if(!hasNextEpisode()){ toast('已经是最后一集了'); return; } playEpisode(state.lineIdx, state.epIdx + 1); }
 
-/* 下一集预连接（预连接 / DNS 预取）：只让浏览器提前把「域名 → IP → TCP → TLS」
- * 这几步做完，一个字节的正片内容都不下载，所以不会和当前集抢带宽。
- * - 片尾前 35 秒：只做 dns-prefetch（DNS 结果缓存时间长，提前问好不亏）
- * - 片尾前 12 秒：再加 preconnect（浏览器空闲连接一般只保留十几秒，太早连也会被回收）
- * - 下一集和当前集同域名时跳过（连接本来就是热的）
- * 旧实现是 fetch(no-cors, no-store) 直接把地址拉一遍：mp4 直链等于把整集下载，
- * m3u8 每次分片地址都变又预热不到，纯白烧流量，已废弃。 */
 const _preLinked = { dns: new Set(), connect: new Set() };
 function preconnectNextEpisode(kind){
   if(SETTINGS.autoNext === false) return;
   const line = state.lines[state.lineIdx];
   const ep = line && line.episodes[state.epIdx + 1];
-  if(!ep || !ep.url || !/^https?:/i.test(ep.url)) return;   // 磁力 / 离线地址没有可预连的域名
+  if(!ep || !ep.url || !/^https?:/i.test(ep.url)) return;
   if(!document.head) return;
 
   let origin = '';
@@ -596,7 +559,7 @@ function preconnectNextEpisode(kind){
 
   const wantDns = !_preLinked.dns.has(origin) && _preLinked.dns.size < 20;
   const wantConnect = kind === 'connect' && !_preLinked.connect.has(origin) && _preLinked.connect.size < 20;
-  if(!wantDns && !wantConnect) return;                      // 已经连过 / 长剧集不无限往 head 里堆 <link>
+  if(!wantDns && !wantConnect) return;
 
   const add = (rel, cross) => {
     const l = document.createElement('link');
@@ -625,21 +588,15 @@ function startOutroCountdown(){
 function updateOutroBar(left){ const t = $('#outroText'); if(t) t.textContent = `片尾跳过中 · ${left}s 后播放下一集`; }
 function cancelOutro(){ clearOutro(); state.outroCancelled = true; toast('已取消跳过片尾'); }
 
-/* =========================================================
- *  ★ 播放线路偏好（全局学习）：哪个数据源历史上能播，全局优先用它；
- *    失败自动顺延并降权，下次进详情不再从固定第一条开始试。
- * =======================================================*/
 const LINE_PREF_KEY = 'lingyuan_line_pref_v1';
 function loadLinePrefs(){ try{ return JSON.parse(localStorage.getItem(LINE_PREF_KEY) || '{}'); }catch(e){ return {}; } }
 function saveLinePrefs(p){ try{ localStorage.setItem(LINE_PREF_KEY, JSON.stringify(p)); }catch(e){} }
-// 偏好分：成功次数越多越高，失败扣同权重（净 ok-fail），最近成功有 30 天衰减加成
 function linePrefScore(name){
   const rec = loadLinePrefs()[name];
   if(!rec) return 0;
   const recency = Math.max(0, 1 - (Date.now() - (rec.last || 0)) / (30 * 24 * 3600 * 1000));
   return ((rec.ok || 0) - (rec.fail || 0)) * 3 + recency * 2;
 }
-// 把线路按偏好分降序重排（稳定：同分保持原有顺序）
 function sortLinesByPref(lines){
   const scored = lines.map((l, i) => ({ l, s: linePrefScore(l.name || ('线路' + (i + 1))) }));
   scored.sort((a, b) => (b.s - a.s) || 0);
@@ -651,7 +608,7 @@ function recordLineOk(name){
   const rec = p[name] || { ok: 0, fail: 0 };
   rec.ok = (rec.ok || 0) + 1; rec.last = Date.now();
   p[name] = rec; saveLinePrefs(p);
-  clearLineFail(name);   // 能正常播就算这条线路没问题，连续失败计数清零
+  clearLineFail(name);
 }
 function recordLineFail(name){
   if(!name) return;
@@ -661,20 +618,13 @@ function recordLineFail(name){
   p[name] = rec; saveLinePrefs(p);
 }
 
-/* =========================================================
- *  ★ 播放失败自动保护线路：连续失败才暂停，且会自动恢复
- *    - 同一条线路 24 小时内连续失败 3 次，才暂停它（一次网络抖动不算）
- *    - 暂停 7 天后自动恢复，不需要用户清缓存
- *    - 旧版本留下的永久黑名单会在下次读取时补上到期时间，一周内自然清空
- *    - 设置页仍可「一键恢复全部」
- * =======================================================*/
-const lineSourceMap = {};      // 线路名 -> 数据源 id（fetchOne 时登记）
-const DISABLED_LINES_KEY = 'lingyuan_disabled_lines_v1';   // 线路名数组（兼容旧版格式）
-const DISABLED_UNTIL_KEY = 'lingyuan_disabled_until_v1';   // 线路名 -> 到期时间戳
-const LINE_FAIL_KEY      = 'lingyuan_line_fail_v1';        // 线路名 -> { n: 连续失败次数, ts: 最后失败时间 }
-const LINE_FAIL_LIMIT    = 3;                              // 连续失败几次才暂停
-const LINE_DISABLE_DAYS  = 7;                              // 暂停几天后自动恢复
-const LINE_FAIL_RESET_MS = 24 * 3600 * 1000;               // 超过 24 小时没再失败，计数清零
+const lineSourceMap = {};
+const DISABLED_LINES_KEY = 'lingyuan_disabled_lines_v1';
+const DISABLED_UNTIL_KEY = 'lingyuan_disabled_until_v1';
+const LINE_FAIL_KEY      = 'lingyuan_line_fail_v1';
+const LINE_FAIL_LIMIT    = 3;
+const LINE_DISABLE_DAYS  = 7;
+const LINE_FAIL_RESET_MS = 24 * 3600 * 1000;
 
 function loadDisabledLines(){
   let list = [];
@@ -688,7 +638,7 @@ function loadDisabledLines(){
   list.forEach(name => {
     if(!name || typeof name !== 'string') return;
     let t = Number(until[name]) || 0;
-    if(!t){ t = now + LINE_DISABLE_DAYS * 86400000; until[name] = t; changed = true; }  // 旧数据补到期时间
+    if(!t){ t = now + LINE_DISABLE_DAYS * 86400000; until[name] = t; changed = true; }
     if(t > now) alive.push(name);
     else{ delete until[name]; changed = true; }
   });
@@ -717,7 +667,6 @@ function clearDisabledLines(){
   try{ localStorage.removeItem(LINE_FAIL_KEY); }catch(e){}
 }
 
-// 连续失败计数（同一线路 24 小时内累计，成功播放一次就清零）
 function loadLineFails(){ try{ return JSON.parse(localStorage.getItem(LINE_FAIL_KEY) || '{}') || {}; }catch(e){ return {}; } }
 function bumpLineFail(name){
   if(!name) return 0;
@@ -739,12 +688,10 @@ function clearLineFail(name){
   }
 }
 
-// 当前线路播放失败：先累计次数 → 达到上限才暂停（7 天）→ 立刻换到本片其它线路继续播
 function autoDisableAndSwitch(){
   const cur = state.lines[state.lineIdx];
   if(!cur) return false;
   const name = cur.name || '';
-  // 已经在暂停期里的线路不再累加计数（用户手动点它时也不该越记越多）
   const alreadyPaused = !!name && isLineDisabled(name);
   const fails = alreadyPaused ? LINE_FAIL_LIMIT : bumpLineFail(name);
   recordLineFail(name);
@@ -752,11 +699,10 @@ function autoDisableAndSwitch(){
   let disabled = false;
   if(name && !alreadyPaused && fails >= LINE_FAIL_LIMIT){
     disableLine(name);
-    clearLineFail(name);        // 计数归零，暂停期内不再累加
+    clearLineFail(name);
     disabled = true;
   }
 
-  // 在当前影片自己的线路里挑下一条（按历史成功率排序），不动用全局黑名单也会换台
   const pool = sortLinesByPref(state.lines.filter(l => l && l.name !== name && !isLineDisabled(l.name)));
   const nextLine = pool[0];
   if(!nextLine || !nextLine.episodes || !nextLine.episodes.length) return false;
@@ -784,10 +730,10 @@ function playVideo(url){
   }
   const video = $('#video');
   if(hlsInstance){ hlsInstance.destroy(); hlsInstance = null; }
-  video.onerror = null; // 清理上一次直连播放残留的换线监听
+  video.onerror = null;
   video.removeAttribute('src'); video.load(); resetQualityUI();
   state.currentUrl = url || ''; state.outroCancelled = false; lastProgressSave = 0;
-  state.hlsAutoRetried = ''; // 每次新播放重置“自动换线”标记
+  state.hlsAutoRetried = '';
   showVideoLoading();
   const isM3u8 = /\.m3u8(\?|#|$)/i.test(url);
   if(isM3u8){
@@ -814,7 +760,6 @@ function playVideo(url){
           capLevelToPlayerSize  : true,
           abrEwmaDefaultEstimate: 1000000
         };
-        // 走代理时清单/分片/密钥统一经同源代理转发，规避跨域
         if(viaProxy){ cfg.pLoader = ProxyLoader; cfg.fLoader = ProxyLoader; cfg.keyLoader = ProxyLoader; }
         return new Hls(cfg);
       };
@@ -834,13 +779,11 @@ function playVideo(url){
           if(data.fatal){
             console.warn('HLS error:', data);
             hideVideoLoading();
-            // 直连失败且尚未走过代理 → 先转同源代理重试一次
             if(!viaProxy && /^https?:/i.test(url) && state.hlsAutoRetried !== url){
               state.hlsAutoRetried = url;
               attachHls(proxyUrl(url), true);
               return;
             }
-            // 【自动禁用】该线路播放失败 → 禁用并自动切下一条可用线路
             if(autoDisableAndSwitch()) return;
             toast('视频加载失败，可能是资源失效，请换其他线路');
           }
@@ -851,7 +794,6 @@ function playVideo(url){
     else{ hideVideoLoading(); toast('当前浏览器不支持 HLS 播放'); return; }
   }else{
     video.src = url; hideQualityUI();
-    // 【新功能】直连 mp4/flv 等加载失败时同样自动换下一条线路（一次性监听，成功后下次自动清掉）
     video.onerror = () => {
       if(state.hlsAutoRetried === url) return;
       state.hlsAutoRetried = url;
@@ -892,7 +834,6 @@ function handleTimeUpdate(){
   const v = $('#video'); if(!v || !state.currentUrl) return;
   const t = v.currentTime; const d = v.duration;
   if(!isFinite(d) || d <= 0) return;
-  // 【新功能】实际播放超过 3 秒视为该线路可用 → 记录全局偏好（下次所有影片优先此源）
   const line = state.lines[state.lineIdx];
   if(line && d > 5 && t > 3 && state._lineOkName !== line.name){
     state._lineOkName = line.name;
@@ -904,7 +845,6 @@ function handleTimeUpdate(){
      && d > (+SETTINGS.outroSec) + 5 && (d - t) <= (+SETTINGS.outroSec) && (d - t) > 0.3){
     startOutroCountdown();
   }
-  // 接近片尾时提前把下一集的域名连好（只握手，不下载内容）
   const left = d - t;
   if(left > 0){
     if(left <= 35) preconnectNextEpisode('dns');
@@ -959,7 +899,7 @@ function setQuality(level){
 function proxyUrl(u){
   const o = location.origin;
   if(o && o !== 'null' && /^https?:/i.test(o)) return `${o}/proxy?url=${encodeURIComponent(u)}`;
-  return u; // file:// 下无本地代理，回退直连（会跨域失败，页面会提示改用 localhost:8123）
+  return u;
 }
 function resolveUrl(base, u){
   if(/^https?:|^magnet:/i.test(u)) return u;
@@ -1004,7 +944,6 @@ function downloadDirectFile(url){
 async function downloadM3u8(url){
   toast('正在解析 m3u8 清单…');
 
-  // 取一个分片（支持 BYTERANGE：Range 由本地代理转发给源站，源站不支持就自己切片）
   async function fetchSegBlob(u, range){
     const opt = range ? { headers: { Range: 'bytes=' + range.off + '-' + (range.off + range.len - 1) } } : undefined;
     const r = await fetch(proxyUrl(u), opt);
@@ -1015,7 +954,6 @@ async function downloadM3u8(url){
   }
 
   try{
-    // ① 逐层解开多码率：主清单 → 子清单（最多三层，防异常清单死循环）
     let manifestUrl = url;
     let manifest = await fetchText(proxyUrl(url));
     for(let depth = 0; depth < 3 && /#EXT-X-STREAM-INF/i.test(manifest); depth++){
@@ -1032,26 +970,24 @@ async function downloadM3u8(url){
         }
       }
       if(!best) throw new Error('无法解析多码率清单');
-      manifestUrl = best.uri;                 // 换了清单，后面的相对地址必须以new清单为基准
+      manifestUrl = best.uri;
       toast('已选最高码率，继续解析…');
       manifest = await fetchText(proxyUrl(manifestUrl));
     }
 
-    // ② 加密源直接放弃（METHOD=NONE 不算加密，别误判）
     if(/#EXT-X-KEY:[^\n]*METHOD=(?!NONE)/i.test(manifest)){
       toast('该资源已加密，网页无法直接下载');
       copyDownloadLink(url); return;
     }
 
-    // ③ 解析分片：同时认 EXT-X-MAP（fMP4 初始化段）和 EXT-X-BYTERANGE（同一文件切多段）
     const segBase = manifestUrl.slice(0, manifestUrl.lastIndexOf('/') + 1);
     const lines = manifest.split(/\r?\n/);
     const isFmp4 = /#EXT-X-MAP/i.test(manifest);
     const segs = [];
     let mapUri = '';
-    let pending = false;        // 刚读到 #EXTINF，下一行地址才是分片
+    let pending = false;
     let pendingRange = null;
-    let nextOff = 0;            // BYTERANGE 省略 @offset 时接着上一段往下切
+    let nextOff = 0;
     for(let i = 0; i < lines.length; i++){
       const t = lines[i].trim();
       if(!t) continue;
@@ -1083,14 +1019,12 @@ async function downloadM3u8(url){
     const total = segs.length;
     const blobs = new Array(total);
 
-    // ④ fMP4 的初始化段必须先下，并拼在最前面，否则文件打不开
     let initBlob = null;
     if(mapUri){
       toast('正在下载初始化段…');
       initBlob = await fetchSegBlob(mapUri, null);
     }
 
-    // ⑤ 4 路并发下载（比逐条快很多），顺序按分片下标回填，保证拼接正确
     toast('共 ' + total + ' 个分片，开始下载（请保持页面打开）…');
     let cursor = 0, done = 0;
     async function worker(){
@@ -1105,7 +1039,6 @@ async function downloadM3u8(url){
     await Promise.all(Array.from({ length: Math.min(4, total) }, worker));
 
     const allBlobs = initBlob ? [initBlob].concat(blobs) : blobs;
-    // fMP4 拼起来是标准 mp4；TS 分片拼起来仍是 TS，改名成 .ts 才不会让播放器误判
     const ext  = isFmp4 ? '.mp4' : '.ts';
     const mime = isFmp4 ? 'video/mp4' : 'video/mp2t';
     const all = new Blob(allBlobs, { type: mime });
@@ -1129,4 +1062,4 @@ function downloadCurrentEpisode(){
 function copyDownloadLink(url){
   navigator.clipboard.writeText(url).then(() => toast('✅ M3U8链接已复制！请使用 IDM、N_m3u8DL 或 M3U8下载器下载'))
     .catch(() => prompt('手动复制 M3U8 链接：', url));
-}
+}

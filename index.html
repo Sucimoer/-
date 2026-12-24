@@ -5,10 +5,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>澪鸢 · 全网影视搜索</title>
-<!-- 修改处 1：网页图标 favicon -->
+
 <link rel="icon" type="image/webp" href="picture/kuangsan.webp">
 <link rel="apple-touch-icon" href="picture/icon-192.png">
-<!-- PWA 安装清单 -->
+
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://unpkg.com" crossorigin>
@@ -17,17 +17,15 @@
 <link rel="dns-prefetch" href="https://unpkg.com">
 <link rel="dns-prefetch" href="https://cdn.staticfile.org">
 
-<!-- 引入 CSS 样式 -->
 <link rel="stylesheet" href="css/style.css?v=20261222">
 <link rel="stylesheet" href="css/ai.css?v=20261222">
 <link rel="stylesheet" href="css/enhanced.css?v=20261222">
 <link rel="stylesheet" href="css/announcement.css?v=20261222">
-<!-- 手机端适配层：底部导航栏 + 移动端布局细化（必须最后加载） -->
+
 <link rel="stylesheet" href="css/mobile.css?v=20261222">
 
-<!-- 依赖库加载器 -->
 <script src="js/lib-ready.js?v=20261222"></script>
-<!-- 冷启动快照：尽早包住 fetch，首屏先用上次的数据（第 5 条） -->
+
 <script src="js/core/snapshot.js?v=20261222"></script>
 </head>
 <body>
@@ -41,7 +39,7 @@
 
 <header class="top">
   <div class="brand" onclick="goHome()">
-    <!-- 修改处 2：顶部 Logo -->
+
     <img class="mark" src="picture/kuangsan.webp" alt="logo">
     <span>澪鸢</span>
   </div>
@@ -58,7 +56,7 @@
 
 <main>
   <div id="view-home" class="view active">
-    <!-- 首页轮播 Banner（对标截同款：背景群像 + 压暗渐变 + 标签/标题/简介 + 底部海报条 + 左右箭头） -->
+
     <section class="home-banner" id="homeBanner" aria-label="推荐轮播">
       <div class="hb-stage" id="hbStage"></div>
       <div class="hb-mask"></div>
@@ -84,7 +82,6 @@
     <div class="rc-list" id="rcList"></div>
   </div>
 
-  <!-- 手机端独立搜索页：搜索框 + 搜索历史标签流（桌面端不使用此视图） -->
   <div id="view-search" class="view">
     <div class="sv-bar">
       <button class="sv-back" type="button" onclick="searchPageBack()" aria-label="返回">←</button>
@@ -214,7 +211,6 @@
   </div>
 </main>
 
-<!-- ========== 手机端底部导航栏（仅窄屏显示，桌面端自动隐藏） ========== -->
 <nav class="bottom-nav" id="bottomNav" aria-label="底部导航">
   <button class="bn-item active" type="button" data-tab="home" onclick="mobileNav('home')" aria-label="首页">
     <span class="bn-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg></span>
@@ -230,7 +226,6 @@
   </button>
 </nav>
 
-<!-- ========== 观影派对 ========== -->
 <div class="clear-mask" id="partyMask" onclick="closePartyDialog(event)"></div>
 <div class="clear-dialog" id="partyDialog" style="width:min(480px,94vw)">
   <div class="clear-head">
@@ -243,7 +238,6 @@
   <div class="clear-body" id="partyBody"></div>
 </div>
 
-<!-- ========== 离线片库 ========== -->
 <div class="clear-mask" id="offlineMask" onclick="closeOfflineDialog(event)"></div>
 <div class="clear-dialog" id="offlineDialog" style="width:min(680px,94vw)">
   <div class="clear-head">
@@ -253,7 +247,7 @@
     </div>
     <button class="clear-close" onclick="closeOfflineDialog()">✕</button>
   </div>
-  <!-- 链接直下（yt-dlp 引擎，跑在本地 node server.js 上） -->
+
   <div class="dl-bar" id="dlBar">
     <div class="dl-row">
       <input class="dl-input" id="dlUrl" type="text" spellcheck="false" autocomplete="off"
@@ -288,7 +282,6 @@
   </div>
 </div>
 
-<!-- ========== 缓存进度提示条 ========== -->
 <div id="cacheToast" style="display:none">
   <div class="cache-toast-inner">
     <div class="cache-toast-txt" id="cacheToastTxt">缓存中…</div>
@@ -418,7 +411,6 @@
   </div>
 </div>
 
-<!-- ========== 站点公告（内容在根目录 announcement.js，逻辑在 js/announcement.js） ========== -->
 <div class="clear-mask ann-mask" id="annMask"></div>
 <div class="clear-dialog ann-dialog" id="annDialog" role="dialog" aria-modal="true" aria-labelledby="annTitle">
   <div class="clear-head ann-head">
@@ -653,7 +645,6 @@
   </section>
 </aside>
 
-<!-- ========== 自动查找可用接口 ========== -->
 <div class="clear-mask" id="asMask" onclick="closeAutoSourceFinder(event)"></div>
 <div class="clear-dialog" id="asDialog" style="width:min(720px,94vw)">
   <div class="clear-head">
@@ -746,7 +737,7 @@
 </div>
 
 <button class="ai-fab" id="aiFab" type="button" aria-label="AI 助手">
-  <!-- 修改处 3：右下角 AI 悬浮按钮图标 -->
+
   <img src="picture/bai.webp" alt="AI">
   <span class="ai-fab-dot" id="aiFabDot" style="display:none"></span>
 </button>
@@ -754,7 +745,7 @@
 <section class="ai-panel" id="aiPanel" aria-label="AI 助手面板">
   <header class="ai-head">
     <div class="ai-head-ava">
-      <!-- 修改处 4：AI 助手面板头部头像 -->
+
       <img src="picture/bai.webp" alt="AI">
     </div>
     <div class="ai-head-txt">
@@ -800,15 +791,14 @@
   </div>
 </section>
 
-<!-- 站点公告内容（改公告只改这个文件） -->
 <script src="announcement.js?v=20261222"></script>
-<!-- 引入 JS 逻辑（core.js 已按功能拆分，顺序不能调换） -->
+
 <script src="js/core/core.js?v=20261222"></script>
 <script src="js/core/account.js?v=20261222"></script>
 <script src="js/core/ui.js?v=20261222"></script>
 <script src="js/core/player.js?v=20261222"></script>
 <script src="js/core/search.js?v=20261222"></script>
-<!-- 播放加速层：必须在 search.js 之后（它要接管 proxyUrl 与 hls.js 的 loader） -->
+
 <script src="js/core/net-boost.js?v=20261222.2"></script>
 <script src="js/core/profile.js?v=20261222"></script>
 <script src="js/ai.js?v=20261222"></script>
@@ -817,12 +807,11 @@
 <script src="js/source-finder.js?v=20261222"></script>
 <script src="js/core/line-health.js?v=20261222"></script>
 <script src="js/announcement.js?v=20261222"></script>
-<!-- 手机端底部导航与移动端交互（必须最后加载） -->
+
 <script src="js/mobile-nav.js?v=20261222"></script>
-<!-- 桌面版：把「─ □ ✕」画进页面，窗口没有系统标题栏（浏览器里打开不生效） -->
+
 <script src="js/desktop-chrome.js?v=20261222"></script>
 <script>
-// PWA：仅 https / localhost 环境注册（file:// 打开不生效，静默跳过）
 if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){
   window.addEventListener('load', function(){
     navigator.serviceWorker.register('./sw.js').catch(function(){});

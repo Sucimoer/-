@@ -1,6 +1,3 @@
-/* =========================================================
- *  ★ 全局错误捕获
- * =======================================================*/
 window.addEventListener('error', function(e){
   try{
     var bar = document.getElementById('globalErrBar');
@@ -25,9 +22,6 @@ window.addEventListener('unhandledrejection', function(e){
   console.error('[澪鸢] 未处理的 Promise 拒绝:', e.reason);
 });
 
-/* =========================================================
- *  ★ 账号输入归一化
- * =======================================================*/
 function normalizeAccountInput(s){
   let v = String(s == null ? '' : s);
   try{ v = v.normalize('NFKC'); }catch(e){}
@@ -55,9 +49,6 @@ function usernameToEmail(username){
   return 'u' + cyrb53(username) + '@lingyuan.app';
 }
 
-/* =========================================================
- *  Supabase 初始化
- * =======================================================*/
 const SUPABASE_URL = 'https://rltrkvovbjfdajhwmtsf.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_q0vFymf8Zs7YU3xSkmPwCA_Ju9jwNHJ';
 
@@ -128,7 +119,6 @@ const LOCAL_ACC_KEY     = 'lingyuan_local_accounts_v1';
 const LOCAL_SESSION_KEY = 'lingyuan_local_session_v1';
 const LOCAL_DATA_PREFIX = 'lingyuan_local_data_v1::';
 const LOCAL_MODE_PREF   = 'lingyuan_auth_mode_v1';
-/* 账户数据本机镜像（永久保留，按账户 id 分库，不随登录/登出清空） */
 const USER_STORE_PREFIX = 'lingyuan_user_store_v1::';
 
 let AUTH_MODE = 'cloud';
@@ -382,13 +372,10 @@ const CUSTOM_PREFIX    = 'custom_';
 const DEFAULT_API_PATH = 'api.php/provide/vod/';
 
 const DEFAULT_APIS = [
-  // ══ A 组：本地实测可用（2026-12-11 复测）══
-  // 无尽资源 === 风车动漫(crcef.com.cn) 的主片源，vod_play_from 原值就是 wjm3u8，12.7 万条
 { id:'yhdm',   name:'樱花动漫',     url:'https://www.odcoc.net/api.php/provide/vod/', enabled:true,  detail:'' },
   { id:'wujin',   name:'无尽资源',     url:'https://api.wujinapi.com/api.php/provide/vod/', enabled:true,  detail:'' },
   { id:'wujin_bk',name:'无尽资源(备)', url:'https://api.wujinapi.me/api.php/provide/vod/',  enabled:false, detail:'' },
   { id:'zy360',   name:'360资源',      url:'https://360zy.com/api.php/provide/vod/',       enabled:true,  detail:'' },
-  // ══ B 组：海外环境(Render)可用；国内直连会被 DNS 污染/SNI 阻断，本地测不通不代表源挂了 ══
   { id:'dyttzy',  name:'电影天堂',     url:'https://caiji.dyttzyapi.com/api.php/provide/vod/', enabled:true, detail:'' },
   { id:'ruyi',    name:'如意资源',     url:'https://cj.rycjapi.com/api.php/provide/vod/',      enabled:true, detail:'' },
   { id:'bfzy',    name:'暴风资源',     url:'https://bfzyapi.com/api.php/provide/vod/',         enabled:true, detail:'' },
@@ -399,7 +386,6 @@ const DEFAULT_APIS = [
   { id:'baidu',   name:'百度云资源',   url:'https://api.apibdzy.com/api.php/provide/vod/',     enabled:true, detail:'' },
   { id:'jisu',    name:'极速资源',     url:'https://jszyapi.com/api.php/provide/vod/',         enabled:true, detail:'' },
   { id:'uku',     name:'U酷资源',      url:'https://api.ukuapi.com/api.php/provide/vod/',      enabled:true, detail:'' },
-  // ══ C 组：已停运/域名失效，默认关闭；保留 id 以免旧配置里的自定义项失联 ══
   { id:'zuid',    name:'最大资源',     url:'https://zuidazy.com/api.php/provide/vod/',      enabled:false, detail:'' },
   { id:'heimuer', name:'黑木耳',       url:'https://json.heimuer.xyz/api.php/provide/vod/', enabled:false, detail:'' },
   { id:'wolong',  name:'卧龙资源',     url:'https://wolongzy.net/api.php/provide/vod/',     enabled:false, detail:'' },
@@ -458,13 +444,10 @@ function normalizeApiUrl(raw){
   return u;
 }
 
-/* =========================================================
- *  ★ 搜索结果缓存（10 分钟 TTL，重复搜索秒开）
- * =======================================================*/
 const SEARCH_CACHE_KEY = 'lingyuan_search_cache_v1';
 const SEARCH_CACHE_TTL = 10 * 60 * 1000;
 const SEARCH_CACHE_MAX_KEYS = 40;
-const SEARCH_CACHE_MAX_BYTES = 200 * 1024; // 单条缓存上限，防 localStorage 撑爆
+const SEARCH_CACHE_MAX_BYTES = 200 * 1024;
 
 function searchCacheGet(cacheId){
   try{
@@ -479,7 +462,7 @@ function searchCacheSet(cacheId, items){
   if(!Array.isArray(items) || !items.length) return;
   try{
     const json = JSON.stringify(items);
-    if(json.length > SEARCH_CACHE_MAX_BYTES) return; // 太大不缓存
+    if(json.length > SEARCH_CACHE_MAX_BYTES) return;
     const raw = JSON.parse(localStorage.getItem(SEARCH_CACHE_KEY) || '{}');
     raw[cacheId] = { ts: Date.now(), items };
     const keys = Object.keys(raw);
@@ -510,7 +493,6 @@ function parseApiResponse(text){
 }
 
 const WEB_LS_KEY = 'yingchao_web_sources_v1';
-// App 视频源：走服务端 /api/app/*，在平台自己的数据库里搜索并解析官方流
 const DEFAULT_WEB_SOURCES = [
   { id:'w_iqiyi',    name:'爱奇艺',    icon:'🟩', provider:'iqiyi',    url:'https://so.iqiyi.com/so/q_{kw}',                          enabled:true },
   { id:'w_tencent',  name:'腾讯视频',  icon:'🟦', provider:'tencent',  url:'https://v.qq.com/x/search/?q={kw}',                       enabled:true },
@@ -528,7 +510,6 @@ let WEB_SOURCES = loadWebSources();
 function loadWebSources(){
   try{
     const raw = JSON.parse(localStorage.getItem(WEB_LS_KEY) || 'null');
-    // 旧版是 {kw} 网页搜索模板，没有 provider 字段；整批替换为新的 App 视频源
     if(Array.isArray(raw) && raw.length && raw.every(s => s && s.provider)) return raw;
   }catch(e){}
   return JSON.parse(JSON.stringify(DEFAULT_WEB_SOURCES));
@@ -913,4 +894,3 @@ function avatarInner(av){
   }
   return esc(s);
 }
-

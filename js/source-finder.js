@@ -1,53 +1,25 @@
-/* =========================================================================
- * 澪鸢 · 源自动发现与检测（source-finder）
- * -------------------------------------------------------------------------
- * 设计目标：把 maccms-source-checker 的「四级判定」搬进浏览器，并和本站
- * 的三级代理兜底（直连 → 同源 /proxy → worker）结合，做到：
- *
- *   点击搜索 → 没搜到结果 → 自动去找可用接口 → 逐个实测 → 用户勾选 → 加入并重搜
- *
- * 判定顺序（与 checker 一致，失败即停并记录原因）：
- *   1) 连通性   ?ac=list            要求返回 JSON 且含 list / class
- *   2) 搜索     ?ac=videolist&wd=   4 个测试词轮试，要求 list 非空且有 vod_name
- *   3) 播放地址 搜索结果无播放地址时再拉详情 ?ac=videolist&ids=
- *   4) 播放流   命中 m3u8 后真去拉一次，要求内容含 #EXTM3U
- *
- * 分级：
- *   可播    —— 第 4 步通过（最可信，默认勾选）
- *   可搜    —— 有 m3u8/mp4 地址，但流没验通（默认勾选）
- *   仅搜索  —— 只能搜到东西，拿不到播放地址（默认不勾选）
- *   不可用  —— 前两步就没过
- *
- * 依赖 core.js 暴露的全局：APIS / SETTINGS / state / saveApis / renderApiList /
- * updateApiCount / toast / esc / normalizeApiUrl / parseApiResponse / CUSTOM_PREFIX
- * ========================================================================= */
-
 (function () {
   'use strict';
 
-  if (typeof document === 'undefined') return;   // 便于 node 只做语法检查
+  if (typeof document === 'undefined') return;
 
-  /* ───────────────────────── 参数 ───────────────────────── */
-
-  const WORDS = ['三体', '西游记', '爱情', '风云'];   // 测试词池，命中即停
-  const CONCURRENCY = 8;        // 同时探测的接口数
-  const PER_REQ = 5000;         // 单个请求超时
-  const PER_SRC = 16000;        // 单个接口总预算（超出判失败）
-  const MAX_CANDIDATES = 180;   // 单轮最多实测的候选数
-  const AUTO_BUDGET = 45000;    // 自动补源总时长上限
-  const MANUAL_BUDGET = 150000; // 手动查找总时长上限
-  const AUTO_ENOUGH_LIVE = 6;   // 自动模式凑够这么多个「可播」就提前收工
-  const BAD_TTL = 12 * 3600 * 1000;   // 「不可用」记 12 小时，自动模式下跳过
-  const AUTO_COOLDOWN = 30000;        // 自动补源冷却
-  const KW_COOLDOWN = 5 * 60 * 1000;  // 同一个关键词 5 分钟内不重复自动补源
+  const WORDS = ['三体', '西游记', '爱情', '风云'];
+  const CONCURRENCY = 8;
+  const PER_REQ = 5000;
+  const PER_SRC = 16000;
+  const MAX_CANDIDATES = 180;
+  const AUTO_BUDGET = 45000;
+  const MANUAL_BUDGET = 150000;
+  const AUTO_ENOUGH_LIVE = 6;
+  const BAD_TTL = 12 * 3600 * 1000;
+  const AUTO_COOLDOWN = 30000;
+  const KW_COOLDOWN = 5 * 60 * 1000;
 
   const WORKER = 'https://lingyuan-proxy.2169215579.workers.dev/?url=';
 
   const K_CFG  = 'lingyuan_sf_cfg_v1';
   const K_BAD  = 'lingyuan_sf_bad_v1';
   const K_LAST = 'lingyuan_sf_last_v1';
-
-  /* ───────────────────────── 小工具 ───────────────────────── */
 
   function lsGet(key, fallback) {
     try {
@@ -94,7 +66,6 @@
     return list;
   }
 
-  // 所有在途请求，便于「停止检测」一键中断
   const inflight = new Set();
 
   async function sfFetch(url, timeout, isStopped) {
@@ -135,11 +106,8 @@
     return s.length > 64 ? s.slice(0, 61) + '…' : s;
   }
 
-  /* ───────────────────────── 候选清单 ───────────────────────── */
+  let state_sfUpdated = '';
 
-  let state_sfUpdated = '';   // 清单里的 updated 字段，用于提示清单新旧
-
-  // 三类清单并行拉，各自带 4 条镜像；任一成功即用
   const REPO_RAW = 'https://raw.githubusercontent.com/WDXwang/maccms-source-checker/main/output/';
   const REPO_JS = 'https://cdn.jsdelivr.net/gh/WDXwang/maccms-source-checker@main/output/';
 
@@ -178,7 +146,6 @@
       .trim();
   }
 
-  // 把三种清单统一成 {name, url, hint, weight}
   function sfParseList(kind, raw) {
     let data = null;
     try { data = JSON.parse(raw); } catch (e) { return []; }
@@ -206,7 +173,7 @@
     } else if (kind === 'tvbox') {
       (data.sites || []).forEach(it => {
         if (!it || !it.api) return;
-        if (it.type !== undefined && Number(it.type) !== 1) return;  // 只要采集型
+        if (it.type !== undefined && Number(it.type) !== 1) return;
         push(it.name, it.api, 300, '聚合配置');
       });
     } else {
@@ -245,8 +212,6 @@
     return [].concat.apply([], results);
   }
 
-  /* ───────────────────────── 单个接口实测 ───────────────────────── */
-
   function sfPlayUrls(playUrl) {
     return String(playUrl || '')
       .split('#')
@@ -266,12 +231,6 @@
     return mp4 || '';
   }
 
-  /**
-   * 实测一个接口，结果写回 row：
-   *   row.grade: 'live' | 'search' | 'weak' | 'fail'
-   *   row.msg  : 人话原因
-   *   row.total: 片库量（如果拿得到）
-   */
   async function sfProbe(row, isStopped) {
     const t0 = Date.now();
     const deadline = t0 + PER_SRC;
@@ -283,7 +242,6 @@
       row.ms = Date.now() - t0;
     };
 
-    // ── 第 1 步：连通性 ──
     const connUrl = sfJoin(row.url, 'ac=list');
     const conn = await sfFetch(connUrl, PER_REQ, isStopped);
     if (isStopped()) return;
@@ -294,7 +252,6 @@
       return finish('fail', '不是标准苹果CMS JSON 接口');
     }
 
-    // ── 第 2 步：搜索（多词回退） ──
     let hit = null, word = '', searchMs = 0, lastWhy = '搜索无结果';
     for (let i = 0; i < WORDS.length; i++) {
       if (isStopped()) return;
@@ -319,7 +276,6 @@
 
     row.total = Number(hit.total) || hit.list.length;
 
-    // ── 第 3 步：播放地址（搜索结果里没有就拉详情） ──
     let playUrl = '';
     for (let i = 0; i < hit.list.length && !playUrl; i++) {
       const it = hit.list[i];
@@ -341,7 +297,6 @@
 
     if (!playUrl) return finish('weak', '搜索正常（「' + word + '」）· 拿不到播放地址');
 
-    // ── 第 4 步：播放流验证 ──
     if (!/\.m3u8(\?|$)/i.test(playUrl)) {
       return finish('search', '搜索正常 · 仅有 mp4 地址，未验流');
     }
@@ -357,8 +312,6 @@
     return finish('search', '搜索正常 · 流未通过（' + (sr.ok ? '不是 m3u8 内容' : sr.err) + '）');
   }
 
-  /* ───────────────────────── 队列 / 会话状态 ───────────────────────── */
-
   const S = {
     running: false,
     stopped: false,
@@ -373,7 +326,7 @@
     budget: MANUAL_BUDGET,
     lastAutoAt: 0
   };
-  const kwTried = new Map();   // keyword -> ts
+  const kwTried = new Map();
 
   function isStopped() { return S.stopped; }
 
@@ -414,13 +367,10 @@
     for (let i = 0; i < n; i++) workers.push(worker());
     await Promise.all(workers);
 
-    // 没测完的（被停止/超时）标成待测，别当成失败
     queue.forEach(r => {
       if (!r.grade) { r.grade = ''; r.state = 'pending'; }
     });
   }
-
-  /* ───────────────────────── 界面 ───────────────────────── */
 
   let ui = null;
 
@@ -612,8 +562,6 @@
       (d.search || 0) + '</b> / 共 ' + (d.total || 0) + ' 个';
   }
 
-  /* ───────────────────────── 主流程 ───────────────────────── */
-
   function sfOpen(opts) {
     opts = opts || {};
     if (S.running) {
@@ -682,7 +630,6 @@
     }
     if (S.stopped) { S.running = false; sfMsg('已停止。'); ui.stop.style.display = 'none'; return; }
 
-    // 合并去重：同一个地址保留权重最高的那条
     const map = new Map();
     raw.forEach(it => {
       const key = it.url.replace(/\/+$/, '').toLowerCase();
@@ -805,8 +752,6 @@
     }
   }
 
-  /* ───────────────────────── 挂到搜索流程 ───────────────────────── */
-
   function sfMaybeAuto(kw) {
     if (!CFG.autoOn) return;
     if (S.running) return;
@@ -817,17 +762,13 @@
     if (!key) { try { key = String(state.keyword || '').trim(); } catch (e) { key = ''; } }
     if (!key) return;
 
-    // 只处理「当前这次搜索」，旧请求被新搜索掐断后不要误触发
     try { if (String(state.keyword || '') !== key) return; } catch (e) {}
 
-    // 搜索框已经清空（比如用户删掉关键词又按了搜索）就别折腾了
     try {
       const inp = document.getElementById('kw');
       if (inp && !String(inp.value || '').trim()) return;
     } catch (e) {}
 
-    // 正常情况下搜索没结果会切到结果页；没切说明 doSearch 提前返回了。
-    // 唯一例外是「一个源都没启用」——那种情况恰恰最需要补源。
     let noSource = false;
     try { noSource = !(APIS || []).some(a => a && a.enabled); } catch (e) {}
     if (!noSource) {
@@ -837,7 +778,6 @@
       } catch (e) {}
     }
 
-    // 只有「真的没结果」才自动补源
     let count = 0;
     try { count = (state.results || []).length; } catch (e) { count = 0; }
     if (count > 0) return;
@@ -852,11 +792,9 @@
   }
 
   function sfInstall() {
-    // 1) 接管设置页那个旧按钮（openAutoSourceFinder 是 core.js 的全局函数）
     window.openAutoSourceFinder = function () { sfOpen({ auto: false }); };
     window.startAutoSourceFinder = function () { sfOpen({ auto: false }); };
 
-    // 2) 包一层 doSearch：搜完没结果就自动补源
     const prev = window.doSearch;
     if (typeof prev === 'function' && !prev.__sfWrapped) {
       const wrapped = async function () {
@@ -867,20 +805,18 @@
       window.doSearch = wrapped;
     }
 
-    // 3) 暴露给控制台 / 其它模块
     window.SF = {
       open: () => sfOpen({ auto: false }),
       findFor: kw => sfOpen({ auto: true, keyword: kw }),
       state: S,
       cfg: CFG,
-      _probe: sfProbe,              // 供自测/控制台单测用
+      _probe: sfProbe,
       _parseList: sfParseList,
       _pickPlayUrl: sfPickPlayUrl
     };
 
     sfRenderLastHint();
 
-    // 4) 让「加入所选」在自动模式下带上关键词（供重搜）
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape' && ui && ui.dlg.classList.contains('open')) {
         sfStop(true);

@@ -1,4 +1,3 @@
-/* 澪鸢 · 个人中心、数据源设置、自动找源、手势与首页轮播 */
 function quickSearch(kw){ $('#kw').value = kw; hideSearchDrop(); doSearch(kw); }
 
 function renderSearchDrop(){
@@ -203,7 +202,6 @@ async function refreshFavoritePlaylist(movie, f, silent){
       const found = items.find(it => movieKey(it) === f.key)
                  || items.find(it => String(it.vod_name || '').trim() === String(f.name || '').trim());
       if(found){
-        // 搜索列表不带播放地址：按 vod_id 拉详情（关键修复）
         let d = found.vod_play_url ? found : await fetchMovieDetail(found);
         if(d && d.vod_play_url){ target = Object.assign({}, found, d); break; }
       }
@@ -289,8 +287,6 @@ function openHistory(i){
   const h = getHistory()[i]; if(!h) return;
   const movie = entryToMovie(h);
   openMovie(movie, { lineIdx: h.lineIdx || 0, epIdx: h.epIdx || 0 });
-  // 历史里只留了一条线路（为了省本机空间），打开后静默补全其它线路，
-  // 这样这条线路失效时依然能自动换源，体验和以前一致
   if(h.playUrl && h.playUrl.indexOf('$$$') < 0 && h.sourceId){
     setTimeout(() => { if(state.current === movie) refreshFavoritePlaylist(movie, h, true); }, 400);
   }
@@ -421,15 +417,6 @@ function resetWebSources(){
 }
 function cancelWebEdit(){ editingWebIdx = -1; }
 
-/* =========================================================
- *  ★ 自动查找可用接口
- *  思路来自 WDXwang/maccms-source-checker：
- *   1) 拉取社区清单（checked_sources.json，失败回落 libretv_apis.json）
- *   2) 在浏览器里对每个候选跑一次真实搜索（?ac=videolist&wd=），
- *      要求返回 JSON 且 list 非空，并尽量命中 .m3u8/.mp4 播放地址
- *   3) 只把实测通过的列出来，用户勾选后才写入数据源
- *  探测顺序与搜索共用同一套代理兜底：直连 → 同源 /proxy → worker
- * =======================================================*/
 const AS_LAST_KEY = 'lingyuan_auto_source_last';
 const AS_LIST_URLS = [
   'https://cdn.jsdelivr.net/gh/WDXwang/maccms-source-checker@main/output/checked_sources.json',
@@ -439,11 +426,11 @@ const AS_LIST_URLS = [
   'https://cdn.jsdelivr.net/gh/WDXwang/maccms-source-checker@main/output/libretv_apis.json',
   'https://raw.githubusercontent.com/WDXwang/maccms-source-checker/main/output/libretv_apis.json'
 ];
-const AS_WORDS        = ['三体', '西游记'];  // 测试词池，第一个搜不到自动换下一个
-const AS_CONCURRENCY  = 8;   // 同时探测的接口数
-const AS_MAX_CANDIDATES = 90; // 单次最多实测的候选数（防止跑太久）
-const AS_TIMEOUT      = 5000; // 单个地址超时
-const AS_BUDGET       = 12000; // 单个接口的总时间预算（超出直接判失败，避免拖慢整轮）
+const AS_WORDS        = ['三体', '西游记'];
+const AS_CONCURRENCY  = 8;
+const AS_MAX_CANDIDATES = 90;
+const AS_TIMEOUT      = 5000;
+const AS_BUDGET       = 12000;
 const AS_PROXY_WORKER = 'https://lingyuan-proxy.2169215579.workers.dev/?url=';
 
 const asState = { running:false, cancelled:false, rows:[], total:0, done:0, ok:0 };
@@ -478,7 +465,6 @@ async function asFetchText(url, timeout){
   throw new Error(last || '无法访问');
 }
 
-// 兼容四种清单结构：数组 / {results} / {apis:[{name,api}]} / {sites:[{name,api}]}
 function asParseList(raw){
   const data = JSON.parse(raw);
   const out = [];
@@ -504,7 +490,6 @@ function asParseList(raw){
       hint: it.status === 'ok' ? '清单实测通过' : ('清单标记：' + (it.status || '未知'))
     }));
   }else if(data && Array.isArray(data.results)){
-    // checked_sources.json：{ updated, mode, summary, results:[{name,api,status,total,...}] }
     data.results.forEach(it => it && add(it.name, it.api, {
       ok: it.status === 'ok',
       total: it.total,
@@ -541,7 +526,7 @@ function asBuildCandidates(parsed){
 
 async function asTestOne(row){
   const t0 = Date.now();
-  const deadline = t0 + AS_BUDGET;   // 单源总预算：超时不再纠缠，直接判失败
+  const deadline = t0 + AS_BUDGET;
   let last = '无法访问';
   kwLoop:
   for(let w = 0; w < AS_WORDS.length; w++){
@@ -1132,7 +1117,6 @@ document.addEventListener('keydown', e => {
   if (!history.state) {
     history.replaceState({ view: 'view-home' }, '', '#view-home');
   }
-  // 首屏就落在首页时补上 on-home：否则导航栏是占位置的实心条，Banner 撑不到整屏
   (function(){
     const av = document.querySelector('.view.active');
     if (!av || av.id === 'view-home') {
@@ -1198,12 +1182,6 @@ document.addEventListener('keydown', e => {
   }
 })();
 
-/* =========================================================
- *  首页轮播 Banner（对标站点首页大图：背景群像 + 标签/标题/简介
- *  + 底部海报名片条 + 左右箭头 + 自动轮播）
- *  片单在这里改：每张名片的 title / tags / desc / bg(背景图) / thumb(名片图)。
- *  点击名片 → 搜索该片并进入首个匹配资源播放；大字标题不可点击。
- * =======================================================*/
 const HERO_SLIDES = [
   {
     title: 'NO GAME NO LIFE 游戏人生',
@@ -1241,8 +1219,6 @@ function initHomeBanner(){
   const thumbsBox = $('#hbThumbs');
   if(!stage || !tagsBox || !titleEl || !descEl || !thumbsBox) return;
 
-  // 背景层：只有第一张在首屏加载，其余等切到时再挂 background-image
-  // （三张 1920×1080 图一起下载会让首屏多出 2MB，改为按需加载后首屏只下一次）
   stage.innerHTML = HERO_SLIDES.map((s, i) =>
     i === 0
       ? `<div class="hb-slide on" style="background-image:url('${s.bg}');background-position:${s.pos || 'center'}"></div>`
@@ -1258,7 +1234,6 @@ function initHomeBanner(){
       el.removeAttribute('data-pos');
     }
   }
-  // 提前把「下一张」解码好，切换时不会出现空白闪一下
   function prefetchSlide(i){
     const s = HERO_SLIDES[(i + HERO_SLIDES.length) % HERO_SLIDES.length];
     if(!s || !s.bg) return;
@@ -1267,7 +1242,6 @@ function initHomeBanner(){
     img.src = s.bg;
   }
 
-  // 底部名片条
   thumbsBox.innerHTML = HERO_SLIDES.map((s, i) =>
     `<div class="hb-thumb${i === 0 ? ' on' : ''}" data-i="${i}" title="${esc(s.title)}">
        <img src="${s.thumb}" alt="" loading="lazy" onerror="this.parentElement.style.background='rgba(255,255,255,.06)'">
@@ -1284,7 +1258,6 @@ function initHomeBanner(){
     titleEl.textContent = s.title;
     descEl.textContent = s.desc;
     thumbsBox.querySelectorAll('.hb-thumb').forEach((el, i) => el.classList.toggle('on', i === heroState.idx));
-    // 让当前名片滚动到可视区域
     const on = thumbsBox.querySelector('.hb-thumb.on');
     if(on) on.scrollIntoView({behavior:'smooth', inline:'center', block:'nearest'});
   }
@@ -1298,12 +1271,10 @@ function initHomeBanner(){
   function next(){ go(heroState.idx + 1); }
   function prev(){ go(heroState.idx - 1); }
 
-  // 箭头切换
   const prevBtn = $('#hbPrev'), nextBtn = $('#hbNext');
   if(prevBtn) prevBtn.addEventListener('click', prev);
   if(nextBtn) nextBtn.addEventListener('click', next);
 
-  // 点击名片：搜索该片并进入首个匹配资源播放
   function openHeroMovie(slide){
     if(!slide || !slide.title) return;
     heroStopTimer();
@@ -1317,7 +1288,6 @@ function initHomeBanner(){
     doSearch(slide.title);
   }
 
-  // 名片点击：未选中时先切换到该名片；已选中时再点才进入资源播放
   thumbsBox.addEventListener('click', e => {
     const t = e.target.closest('.hb-thumb');
     if(!t) return;
@@ -1326,14 +1296,12 @@ function initHomeBanner(){
     else { go(i); }
   });
 
-  // 自动轮播：每 5 秒切换；封面为全屏，不做悬停暂停，避免定时器被永久掐停
   function heroStopTimer(){ if(heroState.timer){ clearInterval(heroState.timer); heroState.timer = null; } }
   function heroRestartTimer(){ heroStopTimer(); heroState.timer = setInterval(next, heroState.timerSec); }
 
   render();
   document.body.classList.add('on-home');
   heroRestartTimer();
-  // 首屏关键请求结束后，再悄悄准备第二张，不跟首屏抢带宽
   (window.requestIdleCallback || function (fn) { setTimeout(fn, 1200); })(function () {
     prefetchSlide(1);
   });

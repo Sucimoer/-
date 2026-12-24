@@ -1,15 +1,3 @@
-/* ====================================================================
-   桌面版窗口按钮（注入到页面里）
-   --------------------------------------------------------------------
-   桌面版把系统标题栏整个去掉了，窗口内容一直铺到最顶边：
-   本来那条深色横条不存在，首图/轮播直接顶到窗口上沿，
-   「─ □ ✕」画在页面右上角、浮在画面之上（半透明白 + 阴影），
-   和背景自然融在一起，看起来就是应用自己的一部分。
-
-   程序菜单已经取消：检查更新挪进「设置 → 基础设置」，下载目录入口挪到离线片库。
-
-   只在 WebView2 宿主里才启用，浏览器里打开不受任何影响。
-   ==================================================================== */
 (function () {
   'use strict';
 
@@ -18,25 +6,20 @@
   window.__LY_CHROME__ = true;
   window.__LY_DESKTOP_WEBVIEW__ = true;
 
-  var BAND = 42;            // 顶部可拖动的区域高度
+  var BAND = 42;
   var root = document.documentElement;
   root.classList.add('ldesk');
 
   function post(o) { try { wv.postMessage(o); } catch (e) { } }
 
-  // 页面里的按钮（设置页 / 离线片库）调这两个
   window.ldCheckUpdate = function () { post({ type: 'ly-check-update' }); };
   window.ldOpenCache = function () { post({ type: 'ly-open-cache' }); };
 
-  // ---------------- 样式 ----------------
   var CSS = [
     'html.ldesk body{padding-top:0 !important}',
-    /* 桌面版顶栏几乎全透：只留极淡的压暗，画面基本原样透上来 */
     'html.ldesk .top::before{background:linear-gradient(to bottom,',
     '  rgba(6,8,12,.34) 0%,rgba(6,8,12,.15) 55%,rgba(6,8,12,0) 100%) !important}',
-    /* 站点自己的顶栏就是「标题栏」：给右上角的窗口按钮让出位置 */
     'html.ldesk .top{padding-right:var(--ldpad,160px) !important}',
-    /* 顶栏所有元素和搜索框一样高、一样圆、一样居中 */
     'html.ldesk .top .icon-btn{width:var(--ldh,44px) !important;height:var(--ldh,44px) !important;',
     '  border-radius:var(--ldr,14px) !important;display:flex;align-items:center;justify-content:center}',
     'html.ldesk .top .brand .mark{width:calc(var(--ldh,44px) - 14px);height:calc(var(--ldh,44px) - 14px)}',
@@ -53,7 +36,6 @@
     '  filter:drop-shadow(0 1px 2px rgba(0,0,0,.7));pointer-events:none}',
     'html.ldesk #ldWin #ldClose:hover{background:#c42b1c}',
     'html.ldesk.fs #ldWin{display:none}',
-    /* 提示框：主题深色，替代系统白底 MessageBox */
     'html.ldesk #ldNoticeOv{position:fixed;inset:0;z-index:2147483600;display:none;',
     '  background:rgba(4,6,10,.52);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}',
     'html.ldesk #ldNoticeOv.show{display:block;animation:ldFade .14s ease}',
@@ -79,7 +61,6 @@
     (document.head || root).appendChild(s);
   }
 
-  // ---------------- 图标 ----------------
   var SVG = {
     min: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"><path d="M2.2 6h7.6"/></svg>',
     max: '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.15"><rect x="2.3" y="2.3" width="7.4" height="7.4" rx="1.1"/></svg>',
@@ -89,7 +70,6 @@
 
   var bar, btnMax;
 
-  // 以搜索框为准：窗口按钮和顶栏图标都取搜索框的高度、圆角、垂直位置
   function syncMetrics() {
     var sb = document.querySelector('.searchbar');
     if (!sb) return;
@@ -126,7 +106,6 @@
     btnMax.title = max ? '还原' : '最大化';
   }
 
-  // ---------------- 提示框（替代系统 MessageBox） ----------------
   var noticeOv = null, noticed = false;
 
   function esc(s) {
@@ -163,7 +142,6 @@
     noticed = false;
   }
 
-  // ---------------- 拖动 / 双击 ----------------
   function interactive(el) {
     for (var n = el; n && n !== document.body; n = n.parentElement) {
       var tag = n.tagName;
@@ -180,8 +158,6 @@
            e.clientX <= window.innerWidth - 180;
   }
 
-  // 拖窗口：用页面自己的鼠标坐标算位移交给宿主，
-  // 不用系统的「按标题栏拖动」（WebView2 抢了鼠标捕获，那条路会断）
   var dragging = false, lx = 0, ly = 0;
 
   document.addEventListener('mousedown', function (e) {
@@ -220,12 +196,10 @@
     }
   }, true);
 
-  // 全屏播放时把窗口按钮收起来
   document.addEventListener('fullscreenchange', function () {
     root.classList.toggle('fs', !!document.fullscreenElement);
   });
 
-  // ---------------- 版本号填进设置页 ----------------
   function fillVersion(version, build) {
     var v = document.getElementById('ldAppVer');
     if (v) v.textContent = 'v' + version;
@@ -250,7 +224,6 @@
     setTimeout(syncMetrics, 1200);
     window.addEventListener('resize', syncMetrics);
     post({ type: 'ly-ready' });
-    // 少数情况下宿主脚本比本脚本晚一拍，补发一次
     setTimeout(function () { post({ type: 'ly-ready' }); }, 800);
   }
 

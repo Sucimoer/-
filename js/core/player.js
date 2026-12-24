@@ -1,4 +1,3 @@
-/* 澪鸢 · 播放器：全屏、控制条、进度、手势外按键 */
 function clearOutro(){
   if(state.outroTimer){ clearInterval(state.outroTimer); state.outroTimer = null; }
   state.outroRunning = false;
@@ -324,7 +323,6 @@ function initVideoControls(){
 
   v.addEventListener('play',            () => { syncPlayIcon(); scheduleCtrlHide(); });
   v.addEventListener('pause',           () => { syncPlayIcon(); showCtrlLayer(); });
-  // 【优化】移除此处重复的 timeupdate 绑定（bindVideoEvents 的 handleTimeUpdate 已覆盖）
   v.addEventListener('progress',        syncBuffered);
   v.addEventListener('loadedmetadata',  syncTimeAndProgress);
   v.addEventListener('durationchange',  syncTimeAndProgress);
@@ -336,7 +334,6 @@ function initVideoControls(){
   v.addEventListener('canplaythrough',  hideVideoLoading);
   v.addEventListener('error', () => {
     hideVideoLoading();
-    // 【新功能】原生播放源失败时自动尝试同片下一条线路（每条线路最多自动重试 1 次，防死循环）
     if(state.currentUrl && state.hlsAutoRetried !== state.currentUrl){
       state.hlsAutoRetried = state.currentUrl;
       const nextIdx = state.lineIdx + 1;
@@ -440,9 +437,6 @@ function stopVideo(){
   document.querySelectorAll('#epGrid .ep.playing').forEach(el => el.classList.remove('playing'));
   resetQualityUI();
 }
-// 统一切换视图：视图显隐 + 首页悬浮导航标记 + 回顶
-// 注意：首页 Banner 是满屏的，这里必须用瞬时回顶；用 smooth 会停在半路，
-// 表现就是「图片不是全屏、上方多出一条搜索栏」。
 function applyView(id){
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === id));
   document.body.classList.toggle('on-home', id === 'view-home');
@@ -465,8 +459,6 @@ function goHome(){
   $('#kw').value=''; hideSearchDrop(); showView('view-home');
 }
 
-// 代理加载器：把清单 / 分片 / 解密密钥统一经同源 /proxy 转发，规避线上 CORS
-// hls.js 约定：load(context, config, callbacks)，callbacks.onSuccess(response, stats, context, networkDetails)
 function ProxyLoader(config){
   this.config = config;
 }
@@ -503,8 +495,6 @@ window.addEventListener('popstate', function(e){
     stopVideo();
   }
 
-  // 走同一个入口：之前这里漏了 on-home，浏览器返回首页时导航栏变回占位的
-  // sticky 栏，就把满屏 Banner 顶下去了 —— 也就是「图片不是全屏、搜索栏盖住」的根因
   applyView(viewId);
 
   if (viewId === 'view-detail') {
@@ -517,7 +507,6 @@ window.addEventListener('popstate', function(e){
   }
 });
 
-// 全站统一：页面在顶部时导航栏纯透明（和首页一致），往下滚才落成玻璃条
 var topScrollTick = 0;
 window.addEventListener('scroll', function(){
   if (topScrollTick) return;
@@ -536,21 +525,15 @@ async function fetchOne(api, kw, timeout = 15000, signal, noCache){
     if(cached) return cached;
   }
 
-  // 【修改点1】苹果CMS 标准搜索必须带 ac=videolist，否则部分源忽略 wd 直接返回全站列表
-  // （LibreTV 的 config.js 同样用 ?ac=videolist&wd=）。2026-11-02 修复。
   const sep = api.url.includes('?') ? '&' : '?';
   const targetUrl = `${api.url}${sep}ac=videolist&wd=${encodeURIComponent(kw)}`;
-  
-  // 【修改点2】代理兜底：直连失败自动切到自建 worker。
-  // 2026-11-02 修复：公共代理 cors.lol(429)/codetabs(超时)/allorigins(超时) 已全部失效，删除；
-  // 原 worker 地址拼写错误(https://https://...//)导致从未被调用，已修正。
+
   const urlsToTry = [
-    targetUrl, // 尝试直连（部分接口带 CORS 头时可直接成功，如 heimuer）
-    `${location.origin}/proxy?url=${encodeURIComponent(targetUrl)}`, // 同源本地代理（node server.js 提供；file:// 下 origin 为 "null"，自动跳过）
-    `https://lingyuan-proxy.2169215579.workers.dev/?url=${encodeURIComponent(targetUrl)}` // 自建 worker 代理（需本机 DNS 未被污染才能连通）
+    targetUrl,
+    `${location.origin}/proxy?url=${encodeURIComponent(targetUrl)}`,
+    `https://lingyuan-proxy.2169215579.workers.dev/?url=${encodeURIComponent(targetUrl)}`
   ];
 
-  // 【优化】单地址 4s 超时 + 每源总预算 12s：失败源快速退出，不再拖慢整次搜索
   const deadline = Date.now() + Math.min(timeout, 12000);
   let lastErr = null;
 
@@ -571,10 +554,8 @@ async function fetchOne(api, kw, timeout = 15000, signal, noCache){
       if (!res.ok) continue;
 
       const text = await res.text();
-      // 【优化】复用 parseApiResponse：兼容 BOM、前后空白、JSONP(callback({...})) 包裹
       const data = parseApiResponse(text);
       if (data && data.list && Array.isArray(data.list)) {
-        // 【自动禁用支持】登记该源的所有线路名 → 数据源 id（播放失败时据此定位可禁用的数据源）
         data.list.forEach(it => {
           if(it && it.vod_play_from){
             String(it.vod_play_from).split('$$$').forEach(f => { if(f && f !== 'no' && f !== 'NO') lineSourceMap[f] = api.id; });
@@ -590,8 +571,8 @@ async function fetchOne(api, kw, timeout = 15000, signal, noCache){
       clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', onAbort);
       if (e.name === 'AbortError'){
-        if (signal && signal.aborted) throw e; // 搜索被新请求中止
-        continue; // 单地址超时，换下一个代理
+        if (signal && signal.aborted) throw e;
+        continue;
       }
       lastErr = e;
     }
@@ -601,8 +582,8 @@ async function fetchOne(api, kw, timeout = 15000, signal, noCache){
 async function fetchAnimeGarden(api, kw, timeout = 15000, signal, noCache){
   const baseUrl = api.url || 'https://api.animes.garden/resources';
   const url = new URL(baseUrl);
-  url.searchParams.set('search', kw); 
-  url.searchParams.set('page', '1'); 
+  url.searchParams.set('search', kw);
+  url.searchParams.set('page', '1');
   url.searchParams.set('pageSize', '50');
 
   const targetUrl = url.toString();
@@ -612,8 +593,6 @@ async function fetchAnimeGarden(api, kw, timeout = 15000, signal, noCache){
     if(cached) return cached;
   }
 
-  // 2026-11-02 修复：删除已失效公共代理(cors.lol 429/codetabs 超时/旧 worker 拼写错误)，
-  // 改为 直连 → 同源本地 /proxy → 自建 worker lingyuan-proxy
   const urlsToTry = [
     targetUrl,
     `${location.origin}/proxy?url=${encodeURIComponent(targetUrl)}`,
@@ -649,12 +628,12 @@ async function fetchAnimeGarden(api, kw, timeout = 15000, signal, noCache){
           const publisher = item.publisher ? (item.publisher.name || item.publisher) : '';
           const type = item.type || '';
           const createdAt = item.createdAt ? new Date(item.createdAt).getFullYear() : '';
-          return { 
+          return {
             vod_name: title, vod_pic:'', vod_play_url: magnet, vod_play_from:'Magnet',
             vod_year: String(createdAt), type_name: type,
             vod_remarks: [fansub, size].filter(Boolean).join(' · '),
             _source: api.name, _sourceId: api.id, _magnet: magnet, _size: size,
-            _fansub: fansub, _publisher: publisher, _href: item.href || '' 
+            _fansub: fansub, _publisher: publisher, _href: item.href || ''
           };
         });
         if(!noCache) searchCacheSet(cacheId, items);
@@ -679,7 +658,3 @@ function formatSize(bytes){
   return size.toFixed(i === 0 ? 0 : 1) + units[i];
 }
 let currentSearchController = null;
-
-/* =========================================================
- *  ★ 搜索结果规范化 / 相关性排序（新功能：排序·筛选）
- * =======================================================*/

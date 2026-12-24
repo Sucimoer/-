@@ -1,28 +1,8 @@
-/* =========================================================
- *  澪鸢 · 站点公告弹窗【逻辑文件】
- *
- *  内容全部在根目录的 announcement.js 里，本文件只负责三件事：
- *    1. 什么时候弹（进站自动弹 / 全屏看片时先不打扰）
- *    2. 内容怎么渲染（段落、小标题、列表，支持 **加粗** 和 [链接](https://…)）
- *    3. 「不再显示」怎么记（localStorage 存一个内容指纹，内容一变就重新弹）
- *
- *  为什么用「内容指纹」而不是版本号：
- *    手改版本号很容易忘。这里把标题/正文等拼起来算一个 hash 存下来，
- *    下次进站对比一下：一样就跳过，不一样就当成新公告重新弹。
- *    所以哪怕只改了一个字，也会重新提醒，不会出现「改了公告老用户看不到」。
- *
- *  对外接口（方便你在别处调用）：
- *    window.openAnnouncement(true)   强制打开公告（设置面板里那个按钮就用它）
- *    window.closeAnnouncement('confirm' | 'dismiss')
- *  预览：网址后加 ?ann=1 强制弹一次。
- * =======================================================*/
 (function () {
   'use strict';
 
-  var STORE_KEY = 'lingyuan_announcement_v1';   // { fp: '内容指纹', at: 毫秒时间戳 }
-  var pending = false;                          // 等着弹（可能因为在全屏看片）
-
-  /* ---------------- 小工具 ---------------- */
+  var STORE_KEY = 'lingyuan_announcement_v1';
+  var pending = false;
 
   function cfg() { return window.ANNOUNCEMENT || null; }
 
@@ -32,7 +12,6 @@
     });
   }
 
-  // 先整体转义，再把 **加粗** / [文字](链接) 还原成标签，顺序不能反（否则会变成 XSS 入口）
   function inline(s) {
     var out = esc(s);
     out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
@@ -42,7 +21,6 @@
     return out.replace(/\n/g, '<br>');
   }
 
-  // 双路 FNV-1a：够短、够稳，不需要引入 md5 之类的库
   function hash(str) {
     var h1 = 0x811c9dc5, h2 = 0x7fed2c15;
     for (var i = 0; i < str.length; i++) {
@@ -61,7 +39,6 @@
     ].join('\u0001'));
   }
 
-  // 隐私模式 / 禁用存储时 localStorage 会直接抛错，这里全部吞掉，最坏情况就是每次都弹
   function readStore() {
     try { return JSON.parse(localStorage.getItem(STORE_KEY) || 'null') || {}; } catch (e) { return {}; }
   }
@@ -75,8 +52,6 @@
     el.innerHTML = text ? inline(text) : '';
     el.style.display = text ? '' : 'none';
   }
-
-  /* ---------------- 渲染 ---------------- */
 
   function bodyHTML(blocks) {
     var out = '';
@@ -104,8 +79,6 @@
     return out;
   }
 
-  /* ---------------- 开 / 关 ---------------- */
-
   function open(force) {
     var c = cfg();
     var dlg = document.getElementById('annDialog');
@@ -115,7 +88,7 @@
     if (!force) {
       if (c.enabled === false) return false;
       if (c.autoShow === false) return false;
-      if (readStore().fp === fingerprint(c)) return false;   // 这条已经点过「不再显示」
+      if (readStore().fp === fingerprint(c)) return false;
     }
     if (dlg.classList.contains('open')) return true;
 
@@ -165,13 +138,10 @@
     }
   }
 
-  /* ---------------- 时机 ---------------- */
-
   function tick() {
     if (!pending) return;
     var dlg = document.getElementById('annDialog');
     if (dlg && dlg.classList.contains('open')) { pending = false; return; }
-    // 正在全屏看片就先不打扰，等退出全屏（fullscreenchange 会再调一次）
     if (document.fullscreenElement || document.webkitFullscreenElement) return;
     pending = false;
     open(false);
@@ -182,7 +152,6 @@
     var dlg = document.getElementById('annDialog');
     if (!mask || !dlg) return;
 
-    // 点遮罩 = 只关掉这一次（跟点「我已知晓」等价，不会写「不再显示」）
     mask.addEventListener('click', function () { close('confirm'); });
 
     document.addEventListener('keydown', function (e) {
@@ -198,7 +167,6 @@
     var c = cfg();
     if (!c) return;
 
-    // ?ann=1 强制预览，不受「不再显示」和 enabled 影响
     if (/(^|[?&])ann=(1|preview|show)(&|$)/.test(location.search)) {
       setTimeout(function () { open(true); }, 300);
       return;

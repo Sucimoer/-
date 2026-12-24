@@ -1,4 +1,3 @@
-/* 澪鸢 · 通用界面：提示、格式化、设置面板、导入导出、选择性清理 */
 function toast(msg){
   if(!toastEl){ toastEl = document.createElement('div'); toastEl.className='toast'; document.body.appendChild(toastEl); }
   toastEl.textContent = msg;
@@ -270,7 +269,6 @@ function bindSettingsEvents(){
 
 const PROGRESS_KEY = 'yingchao_progress_v1';
 function progressKey(){ return PROGRESS_KEY + '::' + userId(); }
-// 【优化】内存缓存进度表，避免每次读取都 JSON.parse 全量数据
 let _progressCache = null;
 let _progressCacheKey = '';
 function progressMap(){
@@ -530,11 +528,6 @@ function clearAllUserData(){
   toast('已清除观看记录、自定义接口、自定义搜索源与 Cookie');
 }
 
-/* =========================================================
- * 顶部导航栏高度 → CSS 变量 --top-h
- * 导航栏是固定悬浮的（不占布局高度），main 用 --top-h 让出位置，
- * 所以这里必须实时量：手机竖屏/横屏、浏览器缩放、字体变化都会改变高度。
- * ========================================================= */
 (function(){
   function syncTopHeight(){
     var el = document.querySelector('header.top');
@@ -550,5 +543,5 @@ function clearAllUserData(){
     var el = document.querySelector('header.top');
     if(el) new ResizeObserver(syncTopHeight).observe(el);
   }
-  window.syncTopHeight = syncTopHeight;   // 供其它模块（打开/关闭面板后）手动调用
+  window.syncTopHeight = syncTopHeight;
 })();

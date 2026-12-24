@@ -1,22 +1,3 @@
-/* =========================================================================
- * 澪鸢 · 冷启动快照（第 5 条）
- * -------------------------------------------------------------------------
- * 原来的情况：每次打开都要等采集接口回话（接口在境外/被限速时能等十几秒），
- * 这期间首页是空的；断网时干脆一片白。
- *
- * 做法（只包一层 fetch，不动任何页面渲染代码）：
- *   1. 接口请求成功，就把返回的正文悄悄存进 localStorage（每个地址一份，最多 40 份 / 3MB）
- *   2. 下次同样的请求：立刻发包，同时起 2.2 秒计时
- *        · 2.2 秒内回来了 → 用新数据，正常显示（用户无感）
- *        · 超过 2.2 秒     → 先用上次存的顶上，状态栏提示"先显示上次的内容"
- *        · 断网 / 请求失败 → 直接用上次存的，提示"暂时连不上"
- *   3. 页面自己的排版、筛选、线路逻辑完全照旧，只是"数据来得快一点"
- *
- * 只缓存"列表/详情类"接口（provide/vod、api.php、ac=list…），
- * 视频流（m3u8/ts/mp4）和本地代理请求不缓存，避免吃内存。
- *
- * 调试：控制台输 Snapshot.info() 看缓了哪些接口 / 清空用 Snapshot.clear()
- * ========================================================================= */
 (function () {
   'use strict';
 
@@ -27,18 +8,16 @@
   var KEY = 'ly.snapshot.v1';
   var MAX_ENTRIES = 40;
   var MAX_BYTES = 3 * 1024 * 1024;
-  var MAX_BODY = 512 * 1024;      // 单条超过 512KB 不存（多半不是列表接口）
-  var TIMEOUT = 2200;             // 超过这个时间就先拿旧的顶上
+  var MAX_BODY = 512 * 1024;
+  var TIMEOUT = 2200;
 
   var nativeFetch = window.fetch.bind(window);
 
-  /* ───────── 存储 ───────── */
   function load() {
     try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { return {}; }
   }
 
   function save(db) {
-    // 控制条数与体积，超了就按"最久没用到"淘汰
     var keys = Object.keys(db);
     if (keys.length > MAX_ENTRIES) {
       keys.sort(function (a, b) { return (db[a].t || 0) - (db[b].t || 0); });
@@ -55,7 +34,6 @@
       }
     }
     try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {
-      // 配额满了：清掉一半最旧的再试一次
       try {
         var half = Object.keys(db).sort(function (a, b) { return (db[a].t || 0) - (db[b].t || 0); });
         for (var j = 0; j < Math.ceil(half.length / 2); j++) delete db[half[j]];
@@ -64,7 +42,6 @@
     }
   }
 
-  /* 只认"列表/详情"接口，视频流、静态资源、本地代理一律不碰 */
   function isApi(url) {
     try {
       var u = new URL(url, location.href);
@@ -93,7 +70,6 @@
     } catch (e) { }
   }
 
-  /* ───────── 包装 fetch ───────── */
   window.fetch = function (input, init) {
     var url = '';
     try {
@@ -112,14 +88,12 @@
     var db = load();
     var hit = db[url] || null;
 
-    // 明确断网：不发请求，直接用上次的（省 2 秒空白）
     if (hit && navigator.onLine === false) {
       hint('当前离线，显示上次缓存的内容');
       return Promise.resolve(makeResponse(hit));
     }
 
     var live = nativeFetch(input, init).then(function (res) {
-      // 成功就更新快照（不影响本次返回）
       try {
         if (res && res.ok) {
           var ct = (res.headers.get('content-type') || '');
@@ -138,7 +112,6 @@
 
     if (!hit) return live;
 
-    // 有缓存：赛跑，谁先到用谁
     return new Promise(function (resolve, reject) {
       var settled = false;
       var timer = setTimeout(function () {
@@ -157,14 +130,12 @@
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        // 请求失败：有缓存就给缓存，没有才报错
         resolve(makeResponse(hit));
         hint('暂时连不上，显示上次缓存的内容');
       });
     });
   };
 
-  /* ───────── 对外（调试用） ───────── */
   window.Snapshot = {
     info: function () {
       var db = load();

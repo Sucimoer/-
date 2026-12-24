@@ -1,16 +1,3 @@
-/* =========================================================
- *  澪鸢 · App 视频源后端（平台搜索 + 官方流解析）
- *  ---------------------------------------------------------
- *  /api/app/providers                 返回可用平台通道
- *  /api/app/search?provider=&kw=      在平台自己的数据库里搜索
- *  /api/app/resolve?provider=&id=&url= 解析出可直接播放的 m3u8 / mp4
- *
- *  解析顺序：
- *    1) 平台官方接口（哔哩哔哩走 playurl，拿到混合音轨的 mp4）
- *    2) 直接扫描平台页面里的 m3u8 / mp4
- *    3) APP_PARSE_SERVICES 里的解析服务（逗号分隔，{url} 为占位符）
- *  解析服务返回的播放器页面里再深挖一次 iframe / JS 变量，最多两层。
- * =======================================================*/
 'use strict';
 
 const crypto = require('crypto');
@@ -23,8 +10,6 @@ const CACHE_TTL = 5 * 60 * 1000;
 const CACHE_MAX = 200;
 const cache = new Map();
 const CACHEABLE_MEDIA = [];
-
-/* ---------------- 通用工具 ---------------- */
 
 function getCache(key) {
   const hit = cache.get(key);
@@ -119,7 +104,6 @@ function absUrl(base, href) {
   try { return new URL(decodeEntities(href), base).href; } catch (e) { return ''; }
 }
 
-/* 从 HTML 里按 href 规则抓「链接 + 标题」。标题优先级：img alt > title 属性 > 链接文字 */
 function extractLinks(html, re, baseUrl) {
   const out = [];
   const seen = Object.create(null);
@@ -140,7 +124,6 @@ function extractLinks(html, re, baseUrl) {
       if (tm) title = stripTags(tm[1]);
     }
     if (!title) title = stripTags(m[2]);
-    // 去掉站点后缀、播放按钮之类
     title = title.replace(/\s*[-_|—]\s*(爱奇艺|腾讯视频|优酷|芒果TV|哔哩哔哩|bilibili|搜狐视频|咪咕视频|1905电影网|央视网|PP视频).*$/i, '').trim();
     if (!title) continue;
     seen[href] = 1;
@@ -166,8 +149,6 @@ function remarkOf(item) {
   if (item.remarks) parts.push(String(item.remarks));
   return parts.join(' · ').slice(0, 30);
 }
-
-/* ---------------- 各平台搜索适配 ---------------- */
 
 async function searchIqiyi(kw) {
   const api = 'https://mesh.if.iqiyi.com/portal/lw/search/homePageV3?key=' + encodeURIComponent(kw) +
@@ -196,13 +177,11 @@ async function searchIqiyi(kw) {
         });
       });
       if (list.length) return list;
-      // 现在的接口把结果放在 data.templates[] 里，每条是 albumInfo
       const tpls = d.templates || [];
       (Array.isArray(tpls) ? tpls : []).forEach(function (t) {
         const a = t && (t.albumInfo || t.videoInfo || t.docInfo);
         if (!a || !a.title) return;
         let pageUrl = a.pageUrl || '';
-        // playUrl 形如 qips://tvid=...;vid=<32位hex>;...，可以拼出视频页
         const vm = /vid=([0-9a-f]{16,})/i.exec(String(a.playUrl || ''));
         if (!pageUrl && vm) pageUrl = 'https://www.iqiyi.com/v_' + vm[1] + '.html';
         if (!pageUrl && t.docId) pageUrl = 'https://www.iqiyi.com/v_' + t.docId + '.html';
@@ -219,9 +198,8 @@ async function searchIqiyi(kw) {
         });
       });
       if (list.length) return list;
-    } catch (e) { /* 落回 HTML 搜索 */ }
+    } catch (e) {  }
   }
-  // 兜底：官方搜索页抓链接
   const html = await httpGet('https://so.iqiyi.com/so/q_' + encodeURIComponent(kw), { timeout: 8000 });
   return extractLinks(html.text || '', /iqiyi\.com\/(?:v_[a-z0-9]+|a_[a-z0-9]+)\.html/i, 'https://so.iqiyi.com/')
     .slice(0, 20).map(function (x) {
@@ -326,7 +304,7 @@ async function searchTencentApi(kw) {
         });
       });
       if (out.length) return out.slice(0, 20);
-    } catch (e) { /* 落回 HTML 搜索 */ }
+    } catch (e) {  }
   }
   return searchHtml(kw, 'https://v.qq.com/x/search/?q=' + encodeURIComponent(kw),
     /(?:v|film)\.qq\.com\/(?:x\/cover\/[0-9A-Za-z]+\.html|x\/page\/[0-9A-Za-z]+\.html|detail\/[0-9A-Za-z]+\.html)/i,
@@ -334,7 +312,6 @@ async function searchTencentApi(kw) {
 }
 
 async function searchBing(kw, site, re, extra) {
-  // 注意：不要追加平台名之类的额外词，实测会把站内结果挤没
   const q = encodeURIComponent(('site:' + site + ' ' + kw).trim());
   const bases = ['https://cn.bing.com/search?q=', 'https://www.bing.com/search?q='];
   for (let i = 0; i < bases.length; i++) {
@@ -366,7 +343,6 @@ async function searchHtml(kw, url, re, opts) {
   let links = [];
   if (r.status === 200 && r.text) links = extractLinks(r.text, re, url).slice(0, 20);
   if (!links.length && opts && opts.site) {
-    // 平台搜索页多为 JS 渲染或带反爬，官方 HTML 抓不到时退回必应站内检索
     return searchBing(kw, opts.site, re, opts.extra);
   }
   return links.map(function (x) {
@@ -407,10 +383,6 @@ async function searchBilibili(kw) {
     /bilibili\.com\/video\/(?:BV[0-9A-Za-z]+|av\d+)/i);
 }
 
-/* ---------------- 平台注册表 ----------------
- * hosts：允许解析的页面域名（防止被当成开放代理）
- * search：平台自己的搜索
- */
 const PROVIDERS = {
   iqiyi: {
     name: '爱奇艺', hosts: ['iqiyi.com'],
@@ -474,8 +446,6 @@ const PROVIDERS = {
   }
 };
 
-/* ---------------- 解析 ---------------- */
-
 const DEFAULT_PARSE_SERVICES = [
   'https://jx.xmflv.com/?url={url}',
   'https://jx.playerjy.com/?url={url}',
@@ -507,7 +477,6 @@ function findMediaUrl(text, baseUrl) {
     if (/\.(?:js|css|png|jpg|jpeg|webp|svg|ico)(?:\?|$)/i.test(u)) continue;
     return u;
   }
-  // 相对路径的清单
   const rel = /["']([^"'\s<>]+?\.(?:m3u8)(?:\?[^"'\s<>]*)?)["']/i.exec(t);
   if (rel) return absUrl(baseUrl, rel[1]);
   return '';
@@ -529,7 +498,6 @@ async function extractFromPage(text, baseUrl, depth) {
   for (let i = 0; i < frames.length; i++) {
     const u = absUrl(baseUrl, frames[i]);
     if (!u || !/^https?:\/\//i.test(u)) continue;
-    // 只跟解析服务自己的播放器页，别把广告 iframe 也抓一遍
     const host = (function () { try { return new URL(u).hostname; } catch (e) { return ''; } })();
     const baseHost = (function () { try { return new URL(baseUrl).hostname; } catch (e) { return ''; } })();
     if (!host || (host !== baseHost && u.indexOf('url=') === -1)) continue;
@@ -575,7 +543,6 @@ async function resolveBilibili(item) {
   return { ok: false, error: lastErr };
 }
 
-// 直链外站地址原样返回，前端再决定直连/代理
 function proxyLocal(u) { return u; }
 
 async function resolveCctv(pageUrl) {
@@ -603,7 +570,6 @@ function mgtvTk2(did) {
 function mgtvVideoId(pageUrl, pageText) {
   const fromUrl = /\/b\/(\d+)\.html/i.exec(pageUrl || '');
   if (fromUrl) {
-    // /b/<clipId>.html 的 clipId 不是 player 用的 video_id，下面优先用页面内的 videoId
   }
   const t = String(pageText || '');
   const m = /"videoId"\s*:\s*"?(\d+)/.exec(t) ||
@@ -647,7 +613,6 @@ async function resolveMgtv(item) {
     const raw = String(s.url);
     const full = /^https?:\/\//i.test(raw) ? raw : (domains.length ? domains[0] + raw : 'http://web-disp.titan.mgtv.com' + raw);
     if (!full) continue;
-    // getSource 给的 /atcl?... 是元数据入口，返回 JSON {info: 真实m3u8}，必须再取一次
     if (/\/atcl\?/i.test(raw)) {
       const meta = await httpGet(full, { headers: { Referer: 'https://www.mgtv.com/', 'User-Agent': UA }, timeout: 8000 });
       if (meta.status !== 200 || !meta.text) continue;
@@ -706,7 +671,6 @@ async function resolveTencent(item) {
   if (!ui) return { ok: false, error: '腾讯未返回可用视频流' };
   let url = String(ui.url) + String(vi.fn || '');
   if (!/^https?:\/\//i.test(url)) return { ok: false, error: '腾讯返回的播放地址不合法' };
-  // 腾讯 CDN 的 IP 节点证书不匹配，保留 http；浏览器经本地 /proxy 同源转发，不影响 HTTPS 页面
   url += (url.indexOf('?') >= 0 ? '&' : '?') + 'vkey=' + encodeURIComponent(vi.fvkey);
   return { ok: true, url: url, type: 'mp4', from: 'tencent', quality: vi.br ? (Number(vi.br) + 'kbps') : (vi.fs ? Math.round(Number(vi.fs) / 1024 / 1024) + 'MB' : '') };
 }
@@ -897,15 +861,12 @@ async function resolveProviderRaw(providerId, item) {
   if (providerId === 'mgtv') {
     const mg = await resolveMgtv(item);
     if (mg && mg.ok) return mg;
-    // 芒果解析失败时继续尝试页面直链与解析服务
   }
   if (providerId === 'tencent') {
     const tq = await resolveTencent(item);
     if (tq && tq.ok) return tq;
-    // 腾讯公开内容官方接口失败时继续尝试页面直链、解析服务与 yt-dlp
   }
 
-  // 1) 平台页面里如果已经带了直链，直接用
   const page = await httpGet(pageUrl, { timeout: 8000, headers: { Referer: 'https://' + providerId + '.com/' } });
   if (page.status === 200 && page.text) {
     const direct = findMediaUrl(page.text, pageUrl);
@@ -914,7 +875,6 @@ async function resolveProviderRaw(providerId, item) {
     }
   }
 
-  // 2) 并行请求解析服务，谁先吐直链用谁
   const services = parseServices();
   const tasks = services.map(function (tpl) {
     const parseUrl = tpl.replace('{url}', encodeURIComponent(pageUrl));
@@ -929,7 +889,6 @@ async function resolveProviderRaw(providerId, item) {
     })();
   });
 
-  // 3) 公开可播内容的通用兜底：yt-dlp 按平台页面解析可用流（不传 cookie，不做付费/VIP 绕过）
   tasks.push(resolveWithYtdlp(pageUrl).then(function (r) {
     return r && r.ok ? r : null;
   }).catch(function () { return null; }));
@@ -961,8 +920,6 @@ async function resolveProvider(providerId, item) {
     probeType: checked.contentType || ''
   });
 }
-
-/* ---------------- HTTP 接口 ---------------- */
 
 function json(res, code, obj) {
   const body = Buffer.from(JSON.stringify(obj), 'utf8');

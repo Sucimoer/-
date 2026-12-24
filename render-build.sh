@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# ============================================================
-# Render 构建脚本：把 yt-dlp 装进实例，让线上也能下载 / 在线点播
-#
-# 用法：Render 面板 → 服务 Settings → Build Command 改成
-#         bash render-build.sh
-#       Start Command 一般保持 node server.js
-#
-# 两个坑都踩过了：
-#  1) 必须下 yt-dlp_linux（ELF 独立可执行）。不带后缀的 yt-dlp 是
-#     python 脚本包，Node 镜像没有 python3，下下来跑不起来。
-#  2) 装到 engine/ 而不是 bin/。bin/ 在 .gitignore 里，发布打包时
-#     有概率被跳过，结果就是「构建日志里装好了，运行时说找不到」。
-# ============================================================
 set -uo pipefail
 
 ENGDIR="engine"
@@ -51,7 +38,6 @@ else
     fi
   done
 
-  # 退路：独立版全挂但机器上恰好有 python3，就用 python 脚本版
   if [ "$OK" = "0" ] && command -v python3 >/dev/null 2>&1; then
     echo "   退路：检测到 python3，改用脚本版"
     for u in "${URLS[@]/yt-dlp_linux/yt-dlp}"; do

@@ -1,41 +1,3 @@
-// 澪鸢 本地静态服务 + 同源 CORS 代理（Node.js，无需管理员权限）
-//
-// 本版（2026-12-11 第二次改动）继续只动“传输层”，不碰业务逻辑：
-//   1. 视频请求改发 Accept-Encoding: identity，并在上游未压缩时回传 content-length
-//      —— 少一次 gzip 解压（免费实例只有 0.1 核），浏览器也能算出剩余进度
-//   2. 上游 403/451（区域封锁、防盗链）的域名缓存 90 秒快速失败
-//      —— 之前每个分片都要先等 1~4 秒才知道被封，播放器就在死线路上干耗
-//   3. m3u8 改写前先校验：上游不是 200、或者回来的不是清单，就原样透传
-//      —— 之前会把 403 的 HTML 逐行拼成分片地址，播放器接着去请求几十个假地址
-//   4. /proxy 支持 OPTIONS 预检（多域名分流 / 跨域带 Range 时必需）
-//
-// 本版（2026-12-11）上一轮修复：
-//   1. /proxy 不再转发上游 content-length —— Node 自带 fetch 会自动解压 body，
-//      但保留压缩前的 content-length，照抄这个头会让响应被截断（苹果CMS 接口都开了 gzip）
-//   2. /proxy 并发计数改到「流结束」再释放 —— 之前 pipe 完立刻减，长视频根本不占名额
-//   3. 静态服务拦截 *.bak / 下划线开头的开发文件 —— 之前 /js/core.js.bak 可以直接下载
-//
-// 上一版（2026-12-09）相比旧版的改动，全部在“传输层”，不改变任何业务逻辑：
-//   1. 静态文件支持 br / gzip 预压缩（配合 build.js 生成 .br/.gz），首屏 479KB → 126KB
-//   2. 分级缓存：HTML no-cache + ETag/304，带 ?v= 的资源长缓存 immutable
-//   3. 资源版本号自动生成（按文件修改时间），不再手改 ?v=20261208
-//   4. /proxy 改为流式转发（Readable.fromWeb），大文件不再整块读进内存导致 OOM
-//   5. /proxy 加域名白名单 + 禁止内网地址（防开放代理 / 防 SSRF）
-//   6. /proxy 加单 IP 限速 + 全局并发上限
-//   7. 新增 /healthz 健康检查（配合外部定时 ping 防止 Render 免费实例休眠）
-//
-// 用法：
-//   node build.js     # 可选：生成 .br/.gz（不跑也能用，只是不压缩）
-//   node server.js
-//   浏览器打开 http://localhost:8123
-//
-// 环境变量：
-//   PORT              端口，默认 8123（Render 自动注入）
-//   PROXY_MODE        balanced（默认）| strict | off
-//                       balanced：接口类请求走白名单，视频流（m3u8/ts/mp4…）放行任意公网域名
-//                       strict  ：所有请求都必须在白名单里
-//                       off     ：关闭代理（带宽告急时的总闸）
-//   PROXY_EXTRA_ALLOW 额外放行的域名，逗号分隔，如 "abc.com,*.xyz.net"
 'use strict';
 
 const http = require('http');
@@ -51,17 +13,12 @@ const os = require('os');
 const appSources = require('./app-sources.js');
 
 const ROOT = __dirname;
-const BOOT_REV = 'engine-v3';   // 每次改动引擎逻辑递增，线上 /api/dl/health 的 rev 能确认跑的是不是新代码
+const BOOT_REV = 'engine-v3';
 const PORT = process.env.PORT || 8123;
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 const IS_PROD = process.env.NODE_ENV === 'production' || !!process.env.RENDER;
 const PROXY_MODE = String(process.env.PROXY_MODE || 'balanced').toLowerCase();
 
-/* =========================================================
- * 路径安全
- * =======================================================*/
-// url.pathname 以 "/" 开头，path.resolve 会把前导斜杠当作盘根绝对路径
-// （如 /js/core.js -> E:\js\core.js），必须先去掉前导斜杠再拼接，否则子路径全部 403。
 function safeResolve(p) {
   const clean = (p || '').replace(/^\/+/, '');
   const resolved = path.resolve(ROOT, clean);
@@ -69,9 +26,6 @@ function safeResolve(p) {
   return resolved;
 }
 
-/* =========================================================
- * 静态文件
- * =======================================================*/
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
@@ -82,22 +36,20 @@ const MIME = {
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf',
   '.mp4': 'video/mp4', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t'
 };
-// 值得压缩的文本类资源
 const COMPRESSIBLE = ['.html', '.js', '.css', '.json', '.webmanifest', '.txt', '.xml', '.svg'];
 
-const fileCache = new Map();   // path -> { mtime, size, buf }
-const htmlCompCache = new Map(); // etag -> { br, gz, raw }
+const fileCache = new Map();
+const htmlCompCache = new Map();
 
-// 不允许通过静态服务下载的文件（源码、配置、构建产物、备份、开发脚本）
 const DENY_FILES = [
   /^server\.js$/i, /^build\.js$/i, /^app-sources\.js$/i, /^package(-lock)?\.json$/i, /^render\.yaml$/i,
   /^proxy-allowlist(\.local)?\.json$/i, /^\.gitignore$/i, /^\.env/i,
   /^.*\.md$/i, /^\.git\//i, /^node_modules\//i, /^system\//i,
-  /(^|\/)\.cache\//i,                    // 链接直下的临时文件目录
+  /(^|\/)\.cache\//i,
   /\.(br|gz)$/i,
-  /\.(bak|old|orig|tmp|swp)$/i,          // 手改留下的备份
-  /\.sql$/i,                             // 数据库建表脚本
-  /(^|\/)_[^/]*$/                       // 下划线开头的开发/测试文件
+  /\.(bak|old|orig|tmp|swp)$/i,
+  /\.sql$/i,
+  /(^|\/)_[^/]*$/
 ];
 
 function readCached(p, st) {
@@ -106,7 +58,6 @@ function readCached(p, st) {
   const buf = fs.readFileSync(p);
   fileCache.set(p, { mtime: st.mtimeMs, size: st.size, buf });
   if (fileCache.size > 300) {
-    // 简易 LRU：超量就整体收缩，静态站文件数不会多
     const keep = [...fileCache.entries()].slice(-150);
     fileCache.clear();
     keep.forEach(([k, v]) => fileCache.set(k, v));
@@ -121,7 +72,6 @@ function assetVersion(rel) {
   } catch (e) { return ''; }
 }
 
-// 把 index.html 里的 ?v=20261208 换成“该文件自己的修改时间”，改完文件即自动换版本号
 function renderHtml(html) {
   let out = html.replace(/(src|href)="([^"?:]+)\?v=[^"]*"/g, function (m, attr, rel) {
     const v = assetVersion(rel);
@@ -132,7 +82,6 @@ function renderHtml(html) {
   return Buffer.from(out, 'utf8');
 }
 
-// 找一个可用的预压缩文件（.br / .gz），且必须比源文件新，避免改了源码还在发旧压缩包
 function pickPrecompressed(filePath, acceptEncoding) {
   const ae = String(acceptEncoding || '').toLowerCase();
   const cands = [];
@@ -144,7 +93,7 @@ function pickPrecompressed(filePath, acceptEncoding) {
       const cs = fs.statSync(filePath + ext);
       const os = fs.statSync(filePath);
       if (cs.mtimeMs >= os.mtimeMs && cs.size > 0) return { enc: enc, file: filePath + ext, st: cs };
-    } catch (e) { /* 没有预压缩文件，跳过 */ }
+    } catch (e) {  }
   }
   return null;
 }
@@ -165,8 +114,6 @@ function serveStatic(req, res, pathname) {
   const filePath = safeResolve(pathname || 'index.html');
   if (!filePath) return sendText(res, 403, 'forbidden');
 
-  // 站点根目录同时也是代码目录，这些文件不该被浏览器下载到
-  // （否则 https://你的域名/server.js 就能直接读到白名单和转发逻辑）
   const rel = String(pathname || 'index.html').replace(/\\/g, '/');
   if (DENY_FILES.some(function (re) { return re.test(rel); })) return sendText(res, 404, 'not found');
 
@@ -185,8 +132,6 @@ function serveStatic(req, res, pathname) {
       etag = '"' + Math.round(st.mtimeMs).toString(36) + '-' + st.size.toString(36) + '"';
     }
 
-    // 生产环境带 ?v= 的资源可以放心长缓存；本地开发一律 no-cache，免得改了看不到
-    // 不带版本号的（图片、manifest 等）只给 1 天，避免换了 logo 一年不更新
     const versioned = /[?&]v=/.test(req.url || '');
     const cacheControl = isHtml || !IS_PROD
       ? 'no-cache'
@@ -201,7 +146,6 @@ function serveStatic(req, res, pathname) {
       'Content-Type': MIME[ext] || 'application/octet-stream'
     };
 
-    // 304：HTML 每次只回一个状态码，几乎零流量
     const inm = req.headers['if-none-match'];
     if (inm && inm.split(',').map(function (s) { return s.trim(); }).indexOf(etag) >= 0) {
       res.writeHead(304, headers);
@@ -210,7 +154,6 @@ function serveStatic(req, res, pathname) {
 
     const acceptsCompression = COMPRESSIBLE.indexOf(ext) >= 0;
 
-    // HTML 是动态拼的，没法用磁盘预压缩包，这里按内容哈希缓存压缩结果
     if (isHtml && acceptsCompression) {
       const ae = String(req.headers['accept-encoding'] || '').toLowerCase();
       let pack = htmlCompCache.get(etag);
@@ -239,7 +182,6 @@ function serveStatic(req, res, pathname) {
       return res.end(req.method === 'HEAD' ? undefined : body);
     }
 
-    // 其它静态文件：优先发 build.js 生成的 .br / .gz
     if (acceptsCompression) {
       const pre = pickPrecompressed(filePath, req.headers['accept-encoding']);
       if (pre) {
@@ -257,9 +199,6 @@ function serveStatic(req, res, pathname) {
   });
 }
 
-/* =========================================================
- * /proxy 域名白名单
- * =======================================================*/
 let ALLOW = [];
 try {
   const raw = fs.readFileSync(path.join(ROOT, 'proxy-allowlist.json'), 'utf8');
@@ -276,13 +215,9 @@ String(process.env.PROXY_EXTRA_ALLOW || '')
   .filter(Boolean)
   .forEach(function (d) { ALLOW.push(d); });
 
-// 从成功代理的 m3u8 里学到的新域名，给 30 分钟通行证（分片常在别的 CDN 上）
 const learnedHosts = new Map();
 const LEARN_TTL = 30 * 60 * 1000;
 
-// 上游明确拒绝过的视频域名（区域封锁 / 防盗链），短时间直接快速失败。
-// 原来每个分片都要先等 1~4 秒才拿到 403，播放器就在这条死线路上反复耗时间，
-// 观感上就是「一卡一卡、切线路也慢」。缓存 90 秒足够播放器完成自动换线。
 const blockedHosts = new Map();
 const BLOCK_TTL = 90 * 1000;
 
@@ -307,12 +242,8 @@ function learnHostsFromPlaylist(text) {
   }
 }
 
-/* =========================================================
- * /proxy 内网防护
- * =======================================================*/
 const LOCAL_NAMES = /^(localhost|.*\.localhost|.*\.local|.*\.internal|.*\.lan|.*\.home)$/i;
 
-// 只有字面量 IP 才走 isPrivateIp；域名必须先解析再判断，否则会把 "example.com" 误判成内网
 function isIpLiteral(host) {
   return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.indexOf(':') >= 0;
 }
@@ -326,15 +257,15 @@ function isPrivateIp(ip) {
   const p = ip.split('.').map(Number);
   if (p.length !== 4 || p.some(function (n) { return isNaN(n); })) return true;
   if (p[0] === 0 || p[0] === 10 || p[0] === 127) return true;
-  if (p[0] === 169 && p[1] === 254) return true;            // 链路本地 / 云元数据
-  if (p[0] === 100 && p[1] >= 64 && p[1] <= 127) return true; // CGNAT
+  if (p[0] === 169 && p[1] === 254) return true;
+  if (p[0] === 100 && p[1] >= 64 && p[1] <= 127) return true;
   if (p[0] === 172 && p[1] >= 16 && p[1] <= 31) return true;
   if (p[0] === 192 && p[1] === 168) return true;
-  if (p[0] >= 224) return true;                              // 组播/保留
+  if (p[0] >= 224) return true;
   return false;
 }
 
-const dnsCache = new Map(); // host -> { private, exp }
+const dnsCache = new Map();
 async function resolvesToPrivate(host) {
   if (/^[\d.]+$/.test(host) || host.indexOf(':') >= 0) return isPrivateIp(host);
   const now = Date.now();
@@ -346,16 +277,13 @@ async function resolvesToPrivate(host) {
     dnsCache.set(host, { private: priv, exp: now + 5 * 60 * 1000 });
     return priv;
   } catch (e) {
-    return false; // 解析失败就让 fetch 自己报错，别在这里误判
+    return false;
   }
 }
 
-/* =========================================================
- * /proxy 限速与并发
- * =======================================================*/
-const RATE_PER_SEC = 30;   // 单 IP 每秒恢复的请求数
-const RATE_BURST = 300;    // 单 IP 瞬时上限
-const MAX_ACTIVE = 64;     // 全局并发代理数（免费实例内存有限）
+const RATE_PER_SEC = 30;
+const RATE_BURST = 300;
+const MAX_ACTIVE = 64;
 const buckets = new Map();
 let activeProxies = 0;
 
@@ -381,12 +309,8 @@ function clientIp(req) {
   return (req.socket && req.socket.remoteAddress) || 'unknown';
 }
 
-// 视频相关路径：带扩展名的，以及部分源用 /.../m3u8 收尾的写法
 const MEDIA_PATH = /\.(m3u8|ts|m4s|mp4|m4v|mov|flv|mkv|webm|mp3|m4a|aac|key|vtt|jpg)$|^\/?.*\/m3u8$/i;
 
-/* =========================================================
- * /proxy 主流程：流式转发 + 清单改写
- * =======================================================*/
 async function handleProxy(req, res, u, extraHeaders) {
   const target = u.searchParams.get('url');
   if (!target || !/^https?:\/\//i.test(target)) return sendText(res, 400, 'missing url param');
@@ -407,14 +331,12 @@ async function handleProxy(req, res, u, extraHeaders) {
   if (await resolvesToPrivate(host)) return sendText(res, 403, 'private address blocked');
 
   const isMedia = MEDIA_PATH.test(tu.pathname);
-  // balanced：接口类必须白名单，视频流放行（否则分片换了 CDN 就播不了）
   const needsWhitelist = PROXY_MODE === 'strict' || (!isMedia && PROXY_MODE === 'balanced');
   if (needsWhitelist && !hostAllowed(host)) {
     console.warn('[proxy] 拒绝未授权域名: ' + host + tu.pathname + ' —— 需要的话把 "' + host + '" 加进 proxy-allowlist.json');
     return sendText(res, 403, 'domain not in allowlist: ' + host);
   }
 
-  // 上游明确拒绝过的视频域名：90 秒内直接 403，不再去等一次超时/握手
   const blocked = blockedHosts.get(host);
   if (blocked && blocked.exp > Date.now()) {
     return sendText(res, blocked.status, 'upstream blocked: ' + host, {
@@ -428,7 +350,6 @@ async function handleProxy(req, res, u, extraHeaders) {
   if (activeProxies >= MAX_ACTIVE) return sendText(res, 503, 'proxy busy');
   activeProxies++;
 
-  // 名额必须等这条响应真正传完才还回去，否则长视频流不计数，并发上限形同虚设
   let released = false;
   const release = function () {
     if (released) return;
@@ -438,12 +359,9 @@ async function handleProxy(req, res, u, extraHeaders) {
   res.on('close', release);
 
   const ctl = new AbortController();
-  // 只在等响应头阶段计时，拿到头后就不该再管了（长视频会一直传）
   const headTimer = setTimeout(function () { ctl.abort(); }, 30000);
 
   try {
-    // 补齐常见校验头：Referer / Origin 取目标站自身，避免被站点判为盗链 403
-    // 在线点播时 CDN 往往只认视频页的 Referer，所以允许前端用 &ref= 指定来源页
     let referer = '', origin = '';
     const refRaw = u.searchParams.get('ref') || '';
     if (/^https?:\/\//i.test(refRaw)) {
@@ -452,7 +370,6 @@ async function handleProxy(req, res, u, extraHeaders) {
     if (!referer) {
       try { referer = tu.origin + '/'; origin = tu.origin; } catch (e) {}
     }
-    // 芒果 CDN 只认 www.mgtv.com 的 Referer，用自身 origin 会被 nginx 400
     if (!refRaw && (host === 'mgtv.com' || host.endsWith('.mgtv.com'))) {
       referer = 'https://www.mgtv.com/';
       origin = 'https://www.mgtv.com';
@@ -467,13 +384,8 @@ async function handleProxy(req, res, u, extraHeaders) {
     };
     if (req.headers.range) hdrs['Range'] = req.headers.range;
 
-    // 视频分片本身已经是压缩格式，再让 Node 解一遍 gzip/br 纯属浪费 CPU（免费实例只有一个核），
-    // 而且解压后长度和上游 content-length 对不上，只能发 chunked。要 identity 最省事。
     if (isMedia) hdrs['Accept-Encoding'] = 'identity';
 
-    // 解析器（yt-dlp）带出来的 http_headers 原样补上：会员/防盗链站点常常还认
-    // Cookie、特定 UA 或 Sec-Fetch-*，只给 Referer 一样会被 403。
-    // 这些头只在服务端内部使用，不进 URL、不落到日志里。
     if (extraHeaders && typeof extraHeaders === 'object') {
       Object.keys(extraHeaders).forEach(function (k) {
         const v = extraHeaders[k];
@@ -493,11 +405,6 @@ async function handleProxy(req, res, u, extraHeaders) {
     });
     clearTimeout(headTimer);
 
-    // 统一用全小写键，避免后面覆盖时出现「Content-Length 和 content-length 同时存在」
-    // 导致 Node 发出重复响应头、客户端读到 0 字节。
-    // content-length 只在「上游没压缩」时转发：压缩过的长度是压缩前算的，
-    // 照抄会被截断（见文件头说明 1）。现在视频流一律要 identity，正好可以带上，
-    // 浏览器能算出剩余进度，也不会因为 chunked 在半路被掐断而莫名卡住。
     const out = {};
     ['content-type', 'accept-ranges', 'content-range',
       'content-disposition', 'etag', 'last-modified', 'cache-control'].forEach(function (k) {
@@ -509,7 +416,6 @@ async function handleProxy(req, res, u, extraHeaders) {
       if (len) out['content-length'] = len;
     }
 
-    // 上游明确拒绝（区域封锁 / 防盗链）→ 记 90 秒，后续同域名的分片直接快速失败
     if (upstream.status === 403 || upstream.status === 451) {
       blockedHosts.set(host, { status: upstream.status, exp: Date.now() + BLOCK_TTL });
       console.warn('[proxy] 上游拒绝 ' + upstream.status + ': ' + host + ' —— 90 秒内快速失败');
@@ -524,17 +430,9 @@ async function handleProxy(req, res, u, extraHeaders) {
     const isPlaylist = /\.m3u8(\?|#|$)/i.test(target) ||
       /mpegurl/i.test(out['content-type'] || '');
 
-    // m3u8：把清单里的相对地址全部改写成绝对地址，并顺手把清单里出现的域名记进白名单
-    //  1) 分片行（非 # 开头）
-    //  2) 标签里的 URI="..."：EXT-X-MAP 初始化段、EXT-X-KEY 解密密钥、EXT-X-MEDIA 等
-    //     只改分片行不改标签的话，fMP4 / 加密源一进代理就会去本站找 init.mp4，必然 404
     if (isPlaylist) {
       const text = await upstream.text();
 
-      // 上游不是 200，或者回来的压根不是清单（区域封锁页 / 防盗链页 / JSON 报错），
-      // 就原样透传，绝不当成清单去改写。
-      // 之前这里不看状态码：一个 403 的 HTML 会被逐行拼成「分片地址」，
-      // 播放器接着去请求几十个必然 404 的假地址，带宽和时间全耗在这上面。
       const head = text.replace(/^\uFEFF/, '').trim().slice(0, 16);
       if (upstream.status !== 200 || head.indexOf('#EXTM3U') !== 0) {
         const bad = Buffer.from(text, 'utf8');
@@ -564,8 +462,8 @@ async function handleProxy(req, res, u, extraHeaders) {
       learnHostsFromPlaylist(rewritten);
       const buf = Buffer.from(rewritten, 'utf8');
       out['content-type'] = 'application/vnd.apple.mpegurl; charset=utf-8';
-      out['content-length'] = buf.length;                       // 覆盖上游原值
-      out['cache-control'] = 'no-cache, no-store, must-revalidate'; // m3u8 清单滚动更新，不能缓存
+      out['content-length'] = buf.length;
+      out['cache-control'] = 'no-cache, no-store, must-revalidate';
       res.writeHead(upstream.status, out);
       return res.end(req.method === 'HEAD' ? undefined : buf);
     }
@@ -573,7 +471,6 @@ async function handleProxy(req, res, u, extraHeaders) {
     res.writeHead(upstream.status, out);
     if (req.method === 'HEAD' || !upstream.body) { res.end(); return; }
 
-    // 关键：流式透传，不再 arrayBuffer 全量读入内存
     const stream = Readable.fromWeb(upstream.body);
     stream.on('error', function () {
       try { res.destroy(); } catch (e) {}
@@ -585,37 +482,12 @@ async function handleProxy(req, res, u, extraHeaders) {
     stream.pipe(res);
   } catch (e) {
     clearTimeout(headTimer);
-    release();   // 名额在 res.on('close') 里也会还一次，release 内部有幂等保护
+    release();
     if (res.headersSent) { try { res.destroy(); } catch (_) {} return; }
     sendText(res, 502, 'proxy error: ' + e.message, { 'Access-Control-Allow-Origin': '*' });
   }
 }
 
-/* =========================================================
- * /api/dl  链接直下（yt-dlp 引擎）
- * ---------------------------------------------------------
- * 浏览器里跑不了 yt-dlp，所以由 Node 起子进程把视频下到
- * .cache/dl/<任务id>/video.mp4，前端边看进度边把文件读进
- * IndexedDB 的离线片库（下载进缓存库 → 断网也能播）。
- *
- *   POST   /api/dl            提交链接  {url, quality, cookies}
- *   GET    /api/dl/health     引擎是否可用（前端据此决定是否放行输入框）
- *   GET    /api/dl/progress   查进度  ?id=xxx（不传则返回全部任务）
- *   POST   /api/dl/cancel     取消   {id}
- *   GET    /api/dl/file       取回文件 ?id=xxx（支持 Range）
- *   GET    /api/dl/list       服务器上还留着的成品
- *   POST   /api/dl/export     把成品另存到本机文件夹 {id, dir}（桌面版「存到本机」用）
- *   GET    /api/dl/dirs       常用目录（下载/视频/缓存根），给前端填默认值
- *   DELETE /api/dl/item       删除任务及其文件 ?id=xxx
- *
- * 环境变量：
- *   YTDLP_PATH         yt-dlp 可执行文件路径（不填会依次找 bin/、PATH、F:\yt-dlp）
- *   DL_TOKEN           设置后所有接口都要带 ?token= 或 x-dl-token 头
- *   DL_CONCURRENCY     同时下载数，默认 2
- *   DL_TTL_HOURS       临时文件保留时长，默认 6 小时（浏览器存完后会主动删）
- *   LY_CACHE_DIR       下载临时目录的固定位置（桌面版会指到 安装目录\data\webcache，
- *                      这样网页包换版（a/b 槽）不会把正在下的文件丢掉）
- * =======================================================*/
 const CACHE_ROOT = process.env.LY_CACHE_DIR ? path.resolve(String(process.env.LY_CACHE_DIR)) : path.join(ROOT, '.cache');
 const DL = {
   root: path.join(CACHE_ROOT, 'dl'),
@@ -633,7 +505,6 @@ const DL = {
   detecting: false
 };
 
-// 跑一次子进程拿版本号（异步，别用 spawnSync 卡住事件循环）
 function dlProbe(exe, args) {
   return new Promise(function (resolve) {
     let proc;
@@ -656,7 +527,6 @@ function dlProbe(exe, args) {
   });
 }
 
-// 启动时找一次引擎：环境变量 → 项目 bin/ → Windows 常见安装位置 → PATH
 async function dlDetect() {
   if (DL.detecting) return;
   DL.detecting = true;
@@ -664,20 +534,17 @@ async function dlDetect() {
   const exe = isWin ? 'yt-dlp.exe' : 'yt-dlp';
   const cands = [];
   if (process.env.YTDLP_PATH) cands.push(process.env.YTDLP_PATH);
-  // engine/ 是构建脚本的安装目录（不在 .gitignore 里，打包不会被跳过）
   cands.push(path.join(ROOT, 'engine', exe));
   cands.push(path.join(ROOT, 'bin', exe));
   cands.push(path.join(ROOT, 'yt-dlp', exe));
 
-  // 部署平台打包上传时会丢掉可执行位：文件在、但 spawn 直接 EACCES，
-  // 表现就是「构建日志里明明装好了，运行时却说没找到」。先补 chmod 再探测。
   if (!isWin) {
     [path.join(ROOT, 'engine', exe), path.join(ROOT, 'bin', exe), path.join(ROOT, 'yt-dlp', exe)].forEach(function (p) {
       try { if (fs.existsSync(p)) fs.chmodSync(p, 0o755); } catch (e) {}
     });
   }
   if (isWin) {
-    cands.push('F:\\yt-dlp\\.venv\\Scripts\\yt-dlp.exe');   // README 里记录的默认安装位置
+    cands.push('F:\\yt-dlp\\.venv\\Scripts\\yt-dlp.exe');
     cands.push('F:\\yt-dlp\\yt-dlp.cmd');
   }
   cands.push(exe);
@@ -689,7 +556,6 @@ async function dlDetect() {
       DL.engine = cands[i];
       DL.version = (out.trim().split(/\s+/).pop() || '').slice(0, 20);
     } else if (i < 3) {
-      // 项目内路径探测失败时把原因写清楚，免得又出现「构建装好了、运行说没有」
       try {
         if (fs.existsSync(cands[i])) {
           const st = fs.statSync(cands[i]);
@@ -712,7 +578,6 @@ async function dlDetect() {
   }
 }
 
-// 画质 → yt-dlp 的参数
 function dlQualityArgs(quality) {
   const q = String(quality || '1080').toLowerCase();
   if (q === 'audio') return ['-f', 'ba/b', '-x', '--audio-format', 'mp3', '--audio-quality', '0'];
@@ -726,24 +591,21 @@ function dlQualityArgs(quality) {
 
 function dlJobArgs(job) {
   const args = [
-    '--no-playlist',                 // 粘贴的是合集链接也只下一个，避免一次性拖几百集
-    '--newline',                     // 进度按行输出，好解析
+    '--no-playlist',
+    '--newline',
     '--no-color',
-    '--no-quiet',                    // --print 会顺带打开 quiet，进度就没了
-    '--no-simulate',                 // 同理：--print 默认只模拟，必须显式关掉
+    '--no-quiet',
+    '--no-simulate',
     '--no-mtime',
     '--socket-timeout', '20',
     '--retries', '3',
     '--fragment-retries', '10',
     '--concurrent-fragments', '4',
     '-P', job.dir,
-    '-o', 'video.%(ext)s',           // 固定文件名，省得标题里的怪字符出问题
-    // 固定的进度行格式，比解析 yt-dlp 自带的中英混排进度条靠谱
+    '-o', 'video.%(ext)s',
     '--progress-template', 'download:__LYPROG__|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._total_bytes_str)s',
-    // 下载完把标题/封面/原页打印出来，前端拿它当片库条目名
-    // 注意：不能塞进一个 JSON 里 —— 缺字段时 yt-dlp 会输出裸的 NA，JSON 就废了
     '--print', 'after_move:__LYTITLE__%(title)j',
-    '--print', 'before_dl:__LYTITLE__%(title)j',   // 开始下载就先报标题，进度条上能显示名字
+    '--print', 'before_dl:__LYTITLE__%(title)j',
     '--print', 'after_move:__LYTHUMB__%(thumbnail)j',
     '--print', 'after_move:__LYPAGE__%(webpage_url)j',
     '--print', 'after_move:__LYDUR__%(duration)s'
@@ -754,12 +616,11 @@ function dlJobArgs(job) {
   return args;
 }
 
-// yt-dlp 的 %(x)j 输出是 JSON 字符串；字段缺失时会变成裸的 NA
 function dlMetaValue(raw) {
   const s = String(raw || '').trim();
   if (!s || s === 'NA' || s === 'None' || s === 'null') return '';
   if (s.charAt(0) === '"') {
-    try { return String(JSON.parse(s)); } catch (e) { /* 落到下面兜底 */ }
+    try { return String(JSON.parse(s)); } catch (e) {  }
   }
   return s.replace(/^"|"$/g, '');
 }
@@ -775,11 +636,10 @@ function dlParseLine(job, line) {
       if (meta.thumb && meta.thumb !== 'NA') job.thumb = String(meta.thumb).slice(0, 500);
       if (meta.page && meta.page !== 'NA') job.webpage = String(meta.page).slice(0, 500);
       if (meta.duration && meta.duration !== 'NA') job.duration = Number(meta.duration) || 0;
-    } catch (e) { /* 元信息有问题不影响下载本体 */ }
+    } catch (e) {  }
     return;
   }
 
-  // 元信息：字段缺失时 yt-dlp 会给 NA，这里逐条容错
   if (t.indexOf('__LYTITLE__') === 0) {
     const v = dlMetaValue(t.slice('__LYTITLE__'.length));
     if (v) job.title = v.slice(0, 200);
@@ -850,7 +710,7 @@ function dlPickFile(dir) {
       if (!st.isFile() || !st.size) return;
       if (!best || st.size > best.size) best = { path: p, size: st.size };
     });
-  } catch (e) { /* 目录还没建好 */ }
+  } catch (e) {  }
   return best;
 }
 
@@ -910,9 +770,9 @@ function dlSpawn(job) {
   });
 
   proc.on('close', function (code) {
-    if (job.status !== 'running') { dlPump(); return; }   // error 事件已经处理过
+    if (job.status !== 'running') { dlPump(); return; }
     DL.running--;
-    if (buf) { dlParseLine(job, buf); buf = ''; }          // 最后一行常常没有换行，别丢了
+    if (buf) { dlParseLine(job, buf); buf = ''; }
     if (job.canceled) {
       job.status = 'canceled';
       job.finishedAt = Date.now();
@@ -961,12 +821,6 @@ function dlPublic(job) {
   };
 }
 
-/* ---------------- 导出到本机文件夹 ----------------
- * 默认下载是「存进应用片库」（浏览器 IndexedDB，断网可看）。
- * 用户选了「存到本机文件夹」时，下载完由这里把成品复制到指定目录：
- * 文件名用视频标题（清掉 Windows 不允许的字符），重名自动加 (1)(2)…
- * 复制而不是移动，片库里想再取一次也还在。
- */
 function dlSafeFileName(s) {
   let n = String(s || '').replace(/[\\/:*?"<>|\r\n\t]/g, ' ').replace(/\s+/g, ' ').trim();
   n = n.replace(/^\.+/, '').replace(/[. ]+$/, '');
@@ -1010,7 +864,6 @@ function dlExportJob(job, dir, cb) {
   rs.pipe(ws);
 }
 
-// 过期清理：浏览器存完会自动删，这里只是兜底（进程被强杀、关页面等情况）
 function dlCleanup() {
   const now = Date.now();
   DL_PLAY.forEach(function (v, k) { if (now - v.at > DL_PLAY_TTL) DL_PLAY.delete(k); });
@@ -1029,7 +882,7 @@ function dlCleanup() {
       try { st = fs.statSync(p); } catch (e) { return; }
       if (now - st.mtimeMs > DL.ttlMs) { try { fs.rmSync(p, { recursive: true, force: true }); } catch (e) {} }
     });
-  } catch (e) { /* 目录还没建 */ }
+  } catch (e) {  }
 }
 
 function sendJson(res, code, obj) {
@@ -1075,13 +928,12 @@ function dlCreate(req, res, u) {
     if (!DL.engine) return sendJson(res, 503, { error: '服务器上没装 yt-dlp，链接直下不可用' });
 
     const raw = String(body.url || '').trim();
-    const m = raw.match(/https?:\/\/[^\s"'<>]+/i);   // 允许直接粘贴一整段带标题的分享文案
+    const m = raw.match(/https?:\/\/[^\s"'<>]+/i);
     if (!m) return sendJson(res, 400, { error: '没找到 http(s) 链接' });
 
     let target;
     try { target = new URL(m[0]); } catch (e) { return sendJson(res, 400, { error: '链接格式不对' }); }
 
-    // 和 /proxy 一套防护：不许借这台机器去碰内网地址
     const host = target.hostname.toLowerCase();
     if (LOCAL_NAMES.test(host) || (isIpLiteral(host) && isPrivateIp(host)) || await resolvesToPrivate(host)) {
       return sendJson(res, 403, { error: '不允许下载内网地址' });
@@ -1096,7 +948,7 @@ function dlCreate(req, res, u) {
       id: id,
       url: m[0],
       quality: String(body.quality || '1080').slice(0, 12),
-      cookies: String(body.cookies || '').replace(/[^a-z]/gi, ''),   // 只接受浏览器名，别把任意参数塞进命令行
+      cookies: String(body.cookies || '').replace(/[^a-z]/gi, ''),
       status: 'queued',
       pct: 0,
       phase: 'queued',
@@ -1183,17 +1035,8 @@ function dlServeFile(req, res, u) {
   fs.createReadStream(job.file).pipe(res);
 }
 
-/* =========================================================
- * 在线点播（不下载直接看）
- * ---------------------------------------------------------
- *   1. /api/dl/resolve?url=&quality=  先用 yt-dlp -j 摸清有哪些流
- *   2. 能直接播的（音视频一体的 mp4 / HLS 清单）→ 走 /proxy 转出去，
- *      该 CDN 只认视频页 Referer，所以额外带上 &ref=
- *   3. B 站这类只有「画面流 + 声音流」的 DASH 源 → 由 ffmpeg
- *      -c copy 边合边播（fragmented mp4 直出，不落盘）
- * =======================================================*/
-const DL_PLAY = new Map();          // id -> 已解析的播放条目
-const DL_PLAY_TTL = 15 * 60 * 1000; // 解析结果缓存 15 分钟（CDN 直链本身有时效）
+const DL_PLAY = new Map();
+const DL_PLAY_TTL = 15 * 60 * 1000;
 
 function dlHeightLimit(quality) {
   const q = String(quality || '').toLowerCase();
@@ -1204,12 +1047,8 @@ function dlHeightLimit(quality) {
 
 function dlHasVideo(f) { return !!(f && f.vcodec && f.vcodec !== 'none'); }
 function dlHasAudio(f) { return !!(f && f.acodec && f.acodec !== 'none'); }
-// 直链 mp4/flv 这类"整个文件"格式，yt-dlp 不填 vcodec/acodec，当成音视频一体处理
 function dlCodecsUnknown(f) { return !f.vcodec && !f.acodec; }
 
-/* 从 yt-dlp 的 formats 里排出所有能试的播放路径，画质从高到低
-   为什么要排一串而不是挑一条：会员视频/防盗链站点的免费格式有时能取，
-   高清那条却被 403。只挑最高画质就整条挂掉，排一串才能自动退到能播的那档。 */
 function dlPickCandidates(info, quality) {
   const lim = dlHeightLimit(quality);
   const fmts = (Array.isArray(info.formats) ? info.formats : []).filter(function (f) {
@@ -1220,7 +1059,6 @@ function dlPickCandidates(info, quality) {
   const base = info.http_headers || {};
   const cands = [];
 
-  // ① 音视频一体的文件：浏览器直接能播
   fmts.filter(function (f) {
     return /^(mp4|webm|mov)$/i.test(f.ext || '') && ((dlHasVideo(f) && dlHasAudio(f)) || dlCodecsUnknown(f));
   }).sort(function (a, b) { return (b.height || 0) - (a.height || 0) || (b.tbr || 0) - (a.tbr || 0); })
@@ -1228,7 +1066,6 @@ function dlPickCandidates(info, quality) {
       cands.push({ mode: 'direct', streamUrl: f.url, height: f.height || 0, headers: f.http_headers || base });
     });
 
-  // ② HLS 清单（自带声音的），交给前端 hls.js
   fmts.filter(function (f) {
     return /m3u8/i.test(f.protocol || '') && (dlHasAudio(f) || dlCodecsUnknown(f));
   }).sort(function (a, b) { return (b.height || 0) - (a.height || 0); })
@@ -1236,7 +1073,6 @@ function dlPickCandidates(info, quality) {
       cands.push({ mode: 'hls', streamUrl: f.url, height: f.height || 0, headers: f.http_headers || base });
     });
 
-  // ③ DASH：画面和声音是两条流，只能边合边播
   const vs = fmts.filter(function (f) {
     return dlHasVideo(f) && !dlHasAudio(f) && /^(mp4|m4v|webm|mkv)$/i.test(f.ext || '');
   }).sort(function (a, b) { return (b.height || 0) - (a.height || 0) || (b.tbr || 0) - (a.tbr || 0); });
@@ -1256,7 +1092,6 @@ function dlPickCandidates(info, quality) {
   return cands;
 }
 
-// 跑一次 yt-dlp 拿 JSON 元信息
 function dlRunJson(args, timeoutMs) {
   return new Promise(function (resolve, reject) {
     let proc;
@@ -1288,7 +1123,6 @@ function dlRunJson(args, timeoutMs) {
   });
 }
 
-/* 取流探活：只读第一小块就断开，不用把整个文件拉下来 */
 function dlStreamOk(code) {
   return code === 200 || code === 206 || (code >= 300 && code < 400);
 }
@@ -1309,13 +1143,10 @@ async function dlProbeStream(url, headers) {
     } catch (e) {}
     return r.status;
   } catch (e) {
-    return -1;   // 网络层失败：不能当成「流没问题」
+    return -1;
   }
 }
 
-/* 没装引擎时的自动补装：只在 Linux（部署环境）上跑，下载官方独立版
-   Linux 版 yt-dlp_linux 是 ELF 可执行文件，不需要 python；
-   发布页里不带后缀的 yt-dlp 是 python 脚本，Node 镜像里跑不起来。 */
 let dlInstalling = false;
 let dlInstallError = '';
 let dlInstallTries = 0;
@@ -1327,7 +1158,6 @@ function dlLog(s) {
   console.log('[dl] ' + s);
 }
 
-// GitHub 直连 + 几个常用镜像，哪个通走哪个
 const YTDLP_URLS = [
   'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux',
   'https://ghproxy.net/https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux',
@@ -1335,7 +1165,6 @@ const YTDLP_URLS = [
   'https://ghfast.top/https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux'
 ];
 
-// 边下边写盘，避免把 40MB 全塞内存；超时就中断换源
 async function dlFetchTo(url, dest, timeoutMs) {
   const ac = new AbortController();
   const timer = setTimeout(function () { ac.abort(); }, timeoutMs);
@@ -1352,8 +1181,8 @@ async function dlFetchTo(url, dest, timeoutMs) {
 
 function dlAutoInstall() {
   if (dlInstalling || DL.engine || DL.detecting) return;
-  if (process.platform === 'win32') return;                       // 本机有自己的引擎，不折腾
-  if (String(process.env.DL_AUTO_INSTALL || '1') === '0') return; // 想关掉就设 DL_AUTO_INSTALL=0
+  if (process.platform === 'win32') return;
+  if (String(process.env.DL_AUTO_INSTALL || '1') === '0') return;
   dlInstalling = true;
   dlInstallTries++;
   dlInstallError = '';
@@ -1426,8 +1255,6 @@ async function dlResolvePlay(req, res, u) {
     });
   }
 
-  // 下发地址前先探活：会员视频/防盗链的流经常「有地址、取流 403」，
-  // 直接丢给浏览器就是黑屏，往后退一档能播的反而更好。
   let pick = null;
   const tried = [];
   for (let i = 0; i < cands.length && i < 6; i++) {
@@ -1438,7 +1265,6 @@ async function dlResolvePlay(req, res, u) {
     if (dlStreamOk(vCode) && (c.mode !== 'merge' || dlStreamOk(aCode))) { pick = c; break; }
   }
   if (!pick) {
-    // 全都不通也比直接报错强：拿最好的一档试一把，播放器失败了还能点下载
     console.warn('[dl] 候选流探活全部失败: ' + tried.join(' '));
     pick = cands[0];
   } else if (tried.length > 1) {
@@ -1470,8 +1296,6 @@ async function dlResolvePlay(req, res, u) {
     thumb: entry.thumb,
     duration: entry.duration,
     height: entry.height,
-    // 播放地址统一走本站，前端不用关心 CDN 直链（也避免直链被别的页面拿去用）
-    // merge 模式必须走 /api/dl/merge，别走 /stream（那边会回 409）
     playUrl: (entry.mode === 'merge' ? '/api/dl/merge?id=' : '/api/dl/stream?id=') + id
   });
 }
@@ -1483,9 +1307,6 @@ function dlPlayEntry(id) {
   return entry;
 }
 
-/* 直链/HLS：直接内联走 /proxy 的转发逻辑（不再 302 跳转）
-   为什么不能 302：Chrome 对媒体请求发 Range，服务器回 302 后浏览器跟随时会把 Range 丢掉，
-   结果只能从 0 顺序读，拖进度条就卡死在原地。 */
 function dlStreamEntry(req, res, u) {
   const entry = dlPlayEntry(u.searchParams.get('id'));
   if (!entry) return sendText(res, 404, 'play session expired, 请重新点播放');
@@ -1494,12 +1315,9 @@ function dlStreamEntry(req, res, u) {
   }
   const inner = new URL('http://local/proxy?url=' + encodeURIComponent(entry.streamUrl) +
     '&ref=' + encodeURIComponent(entry.page || ''));
-  // 把解析时拿到的 http_headers（Cookie / UA 等）一并带上，
-  // 会员视频的 CDN 常常只认这一套头，光有 Referer 会被 403
   return handleProxy(req, res, inner, entry.headers);
 }
 
-/* DASH：ffmpeg 把画面流+声音流合成 fragmented mp4 直接吐给浏览器，不落盘 */
 function dlMergeStream(req, res, u) {
   const entry = dlPlayEntry(u.searchParams.get('id'));
   if (!entry) return sendText(res, 404, 'play session expired, 请重新点播放');
@@ -1529,9 +1347,6 @@ function dlMergeStream(req, res, u) {
   let err = '';
   proc.stderr.on('data', function (c) { err = (err + c.toString('utf8')).slice(-2000); });
 
-  // 先别急着发 200：ffmpeg 被 CDN 403 时一行数据都吐不出来，
-  // 提前发头的话浏览器只会得到「0 字节的 200」直接黑屏，看不到原因。
-  // 所以等第一块数据到了再发头，超时就回一段能看懂的错误文本。
   let started = false;
   const startTimer = setTimeout(function () {
     if (started) return;
@@ -1592,10 +1407,7 @@ function handleDownloadApi(req, res, u) {
   }
 
   if (sub === 'health') {
-    // 没引擎但也没在装：说明是刚开始或上次失败，顺手再试一次自动补装
     if (!DL.engine && !DL.detecting && !dlInstalling) dlAutoInstall();
-    // 构建脚本会在 bin/.ytdlp-status 里留一句话（装成功 / 没装成功），
-    // 出问题时前端能把「构建阶段没下载到」和「服务器没装」区分开
     let buildStatus = '';
     ['engine', 'bin'].forEach(function (d) {
       if (buildStatus) return;
@@ -1619,7 +1431,6 @@ function handleDownloadApi(req, res, u) {
     });
   }
 
-  // 排障用：一次性看清运行环境、引擎文件、ffmpeg、构建痕迹
   if (sub === 'diag') {
     function look(p) {
       try {
@@ -1708,7 +1519,6 @@ function handleDownloadApi(req, res, u) {
   }
 
   if (sub === 'dirs') {
-    // 「存到本机文件夹」的默认目录（桌面版还会让用户自己选）
     const home = os.homedir();
     return sendJson(res, 200, {
       home: home,
@@ -1743,7 +1553,6 @@ function handleDownloadApi(req, res, u) {
 
   if (sub === 'file') return dlServeFile(req, res, u);
 
-  // 在线点播：解析 → 播放（直链/HLS 走代理，DASH 走 ffmpeg 边合边播）
   if (sub === 'resolve') {
     if (req.method !== 'GET') return sendJson(res, 405, { error: '只接受 GET' });
     return dlResolvePlay(req, res, u);
@@ -1754,9 +1563,6 @@ function handleDownloadApi(req, res, u) {
   return sendJson(res, 404, { error: '未知接口：' + sub });
 }
 
-/* =========================================================
- * HTTP 入口
- * =======================================================*/
 const server = http.createServer(function (req, res) {
   let url;
   try {
@@ -1765,18 +1571,15 @@ const server = http.createServer(function (req, res) {
     return sendText(res, 400, 'bad request');
   }
 
-  // 健康检查：给外部 uptime 监控用，防 Render 免费实例休眠
   if (url.pathname === '/healthz') {
     return sendText(res, 200, 'ok');
   }
 
-  // 链接直下（yt-dlp）：POST 提交、DELETE 删除，所以放在「只允许 GET」的静态判断之前
   if (url.pathname === '/api/dl' || url.pathname.indexOf('/api/dl/') === 0) {
     handleDownloadApi(req, res, url);
     return;
   }
 
-  // App 视频源：平台搜索 + 官方流解析（服务端跑，避开浏览器跨域）
   if (url.pathname === '/api/app' || url.pathname.indexOf('/api/app/') === 0) {
     appSources.handle(req, res, url).catch(function (e) {
       try { sendJson(res, 200, { ok: false, error: 'app-sources: ' + (e && e.message || e) }); } catch (_) {}
@@ -1785,7 +1588,6 @@ const server = http.createServer(function (req, res) {
   }
 
   if (url.pathname === '/proxy') {
-    // 预检：多域名分流 / 带 Range 的跨域请求会先发 OPTIONS，不给过就整条路都不通
     if (req.method === 'OPTIONS') {
       res.writeHead(204, {
         'Access-Control-Allow-Origin': '*',
@@ -1805,7 +1607,6 @@ const server = http.createServer(function (req, res) {
   }
 
   if (url.pathname === '/favicon.ico') {
-    // 浏览器默认请求，没这个文件就静默 204，省一条 404 日志
     try {
       if (!fs.existsSync(path.join(ROOT, 'favicon.ico'))) { res.writeHead(204); return res.end(); }
     } catch (e) {}
@@ -1830,8 +1631,6 @@ server.listen(PORT, function () {
   console.log('代理模式: ' + PROXY_MODE + '，白名单域名数: ' + ALLOW.length);
   console.log('压缩: 运行 node build.js 生成 .br/.gz 后，首屏体积约减少 70%');
   dlDetect().catch(function (e) { console.warn('[dl] 引擎检测失败: ' + e.message); });
-  // 部署平台上的保底手段：构建阶段没装成功时，这里自己下一次（约 40MB）。
-  // 下到 bin/ 里就能被 dlDetect 认到；容器重启后会重下一次，属于可接受的代价。
   setTimeout(function () {
     if (!DL.engine && !DL.detecting) dlAutoInstall();
   }, 3000);
@@ -1839,5 +1638,4 @@ server.listen(PORT, function () {
   console.log('链接直下: 正在检测 yt-dlp…');
 });
 
-// 每半小时清一次过期临时文件
 setInterval(dlCleanup, 30 * 60 * 1000).unref();

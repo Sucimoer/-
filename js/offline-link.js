@@ -1,29 +1,14 @@
-/* ═══════════════════════════════════════════════════════════════
- * 澪鸢 · 链接直下（yt-dlp → 离线片库）
- * ---------------------------------------------------------------
- * 思路：
- *   1. 粘贴链接 → POST /api/dl 交给 server.js 起 yt-dlp 子进程下载
- *      （浏览器里跑不了 yt-dlp，必须借本地 Node 服务）
- *   2. 轮询 /api/dl/progress 显示进度（复用全局缓存提示条）
- *   3. 下完把文件读成 Blob，整段写进 IndexedDB 的离线片库，
- *      再让服务器删掉临时文件——片子留在本机，断网也能播
- *   4. 本机空间不够时自动降级：只存索引，播放时直接读服务器缓存
- *
- * 依赖 enhanced.js 里的：offlinePut / offlineGet / fmtBytes /
- * setCacheToast / releaseOfflineBlobs / renderOfflineList 等
- * ═══════════════════════════════════════════════════════════════ */
 const LINK_DL = {
-  ready: false,      // 服务端引擎是否可用
-  active: null,      // 当前下载任务 { id, url, quality }
-  playing: false,    // 是否正在解析在线播放
-  pollStop: null,    // 停止当前轮询用的令牌
+  ready: false,
+  active: null,
+  playing: false,
+  pollStop: null,
   fails: 0,
   warned: false
 };
 
 const DL_API = '/api/dl';
 
-/* ---------------- 小工具 ---------------- */
 function dlSleep(ms){ return new Promise(r => setTimeout(r, ms)); }
 
 function dlFirstUrl(text){
@@ -57,7 +42,6 @@ function dlQualityLabel(job){
   return q + 'P · 整段视频';
 }
 
-/* ---------------- 引擎探测 ---------------- */
 async function dlHealthCheck(){
   try{
     const r = await fetch(DL_API + '/health', { cache: 'no-store' });
@@ -68,12 +52,10 @@ async function dlHealthCheck(){
       const extra = j.ffmpeg ? 'ffmpeg 可用' : '缺 ffmpeg，高清可能只出无声视频';
       dlTipSet('引擎就绪：yt-dlp ' + (j.version || '') + ' · ' + extra + ' · 下载完成后自动存入离线片库', 'ok');
     }else if(j.detecting){
-      // 服务刚起来还在找 yt-dlp，过两秒再问一次
       dlTipSet('正在检测下载引擎…', '');
       setTimeout(dlHealthCheck, 2000);
       return;
     }else if(j.installing){
-      // 服务器在自动补装引擎（约 40MB），等它装完再问
       dlTipSet('服务器正在自动安装下载引擎（首次约 40MB，稍等再试）…', '');
       setTimeout(dlHealthCheck, 4000);
       return;
@@ -89,7 +71,6 @@ async function dlHealthCheck(){
   dlSetBusy(!!LINK_DL.active);
 }
 
-/* ---------------- 提交任务 ---------------- */
 async function startLinkDownload(){
   if(LINK_DL.active) return toast('已有任务在下载，等它完成或点提示条上的「取消」');
 
@@ -105,7 +86,6 @@ async function startLinkDownload(){
   const sel = document.getElementById('dlQuality');
   const quality = (sel && sel.value) || '1080';
 
-  // 保存位置：应用片库（IndexedDB）或本机文件夹（下载完由 server 复制到磁盘）
   const destMode = dlDestMode();
   if(destMode === 'local' && !dlDestGetDir()){
     dlPickFolder();
@@ -140,7 +120,6 @@ async function startLinkDownload(){
   }
 }
 
-/* ---------------- 进度轮询 ---------------- */
 function dlShowProgress(j){
   let pct = 1, text = '排队等待中…';
   if(j.status === 'queued'){
@@ -205,7 +184,6 @@ function dlAbort(msg){
   toast('❌ ' + msg);
 }
 
-/* ---------------- 取回文件 → 写进离线片库 ---------------- */
 async function dlReadBlob(res, onProgress){
   const type = res.headers.get('content-type') || 'video/mp4';
   const total = Number(res.headers.get('content-length') || 0);
@@ -231,7 +209,6 @@ async function dlReadBlob(res, onProgress){
 }
 
 async function dlSaveResult(job){
-  // 用户选了「存到本机文件夹」：直接落盘，不进片库
   const dest = (LINK_DL.active && LINK_DL.active.dest) || { mode: 'lib', dir: '' };
   if(dest.mode === 'local') return dlExportToLocal(job, dest.dir);
 
@@ -257,7 +234,6 @@ async function dlSaveResult(job){
     remote = true;
   }
 
-  // 本机剩余空间不够就降级：只存索引，播放时读服务器那份
   if(!remote && blob && blob.size){
     try{
       if(navigator.storage && navigator.storage.estimate){
@@ -267,7 +243,7 @@ async function dlSaveResult(job){
           console.warn('[链接直下] 本机空间不足，改为引用服务器缓存');
         }
       }
-    }catch(e){ /* 估不出来就照常存 */ }
+    }catch(e){  }
   }
 
   const record = {
@@ -303,11 +279,9 @@ async function dlSaveResult(job){
   }
 
   if(!remote){
-    // 整份文件已经在本机了，服务器上的临时文件删掉省空间
     fetch(DL_API + '/item?id=' + encodeURIComponent(job.id), { method: 'DELETE' }).catch(() => {});
     dlTipSet('✅ 已存入离线片库：' + title.slice(0, 40) + '（' + fmtBytes(record.totalBytes) + '，断网可看）', 'ok');
   }else{
-    // 服务器那份别删，否则就播不了了
     dlTipSet('⚠ 本机空间不足，已存为「在线缓存」：播放要连着服务器（' + title.slice(0, 30) + '）', 'warn');
   }
 
@@ -319,7 +293,6 @@ async function dlSaveResult(job){
   LINK_DL.pollStop = null;
   dlSetBusy(false);
   try{ if(typeof renderOfflineList === 'function') renderOfflineList(); }catch(e){}
-  // 个人中心的「离线缓存」页也要立刻刷新（别影响收藏/历史那些页签）
   try{
     if(typeof pfTab !== 'undefined' && pfTab === 'offline' && typeof renderOfflineInProfile === 'function'){
       renderOfflineInProfile();
@@ -328,7 +301,6 @@ async function dlSaveResult(job){
   dlHealthCheck();
 }
 
-/* ---------------- 在线点播：解析完直接播，不落盘 ---------------- */
 async function playLinkOnline(){
   if(LINK_DL.playing) return toast('正在解析上一个链接，稍等一下');
   if(LINK_DL.active) return toast('有下载任务在跑，先等它完成或点「取消」');
@@ -373,7 +345,6 @@ async function playLinkOnline(){
   }
 }
 
-// 拿到解析结果后，把播放器切到详情页播放
 async function playOnlineEntry(j){
   const video = document.getElementById('video');
   if(!video) throw new Error('找不到播放器');
@@ -427,7 +398,7 @@ async function playOnlineEntry(j){
 
   if(typeof showVideoLoading === 'function') showVideoLoading();
   const hide = function(){ if(typeof hideVideoLoading === 'function') hideVideoLoading(); };
-  setTimeout(hide, 8000);   // 兜底：别让加载动画一直转
+  setTimeout(hide, 8000);
 
   if(j.mode === 'hls'){
     if(window.Hls && Hls.isSupported()){
@@ -438,7 +409,7 @@ async function playOnlineEntry(j){
         if(data && data.fatal){ hide(); toast('在线播放出错，可改用「下载」'); }
       });
     }else{
-      video.src = j.playUrl;   // Safari 等原生支持 HLS
+      video.src = j.playUrl;
     }
     video.addEventListener('playing', hide, { once: true });
     video.play().catch(() => {});
@@ -450,8 +421,6 @@ async function playOnlineEntry(j){
     video.addEventListener('playing', hide, { once: true });
     video.addEventListener('error', async function(){
       hide();
-      // 服务端取流失败时会回一段文字（比如「取流失败：HTTP 403」），
-      // 这里读出来显示，比干巴巴一句「播放失败」有用
       let msg = '';
       try{
         const r = await fetch(j.playUrl, { headers: { Range: 'bytes=0-2048' }, cache: 'no-store' });
@@ -468,7 +437,6 @@ async function playOnlineEntry(j){
   toast('▶ 在线播放中' + (j.mode === 'merge' ? '（边合成边播）' : ''));
 }
 
-/* ---------------- 片库里的整段视频：直接 video.src 播放 ---------------- */
 async function playCachedFileById(record){
   let seg = null;
   if(!record.remote){
@@ -481,7 +449,7 @@ async function playCachedFileById(record){
     src = URL.createObjectURL(seg.blob);
     isBlob = true;
   }else if(record.jobId){
-    src = DL_API + '/file?id=' + encodeURIComponent(record.jobId);   // 服务器副本还在就边下边播
+    src = DL_API + '/file?id=' + encodeURIComponent(record.jobId);
     if(!record.remote) console.warn('[链接直下] 本地分片缺失，临时改读服务器缓存');
   }else{
     return toast('缓存文件已丢失，请重新下载');
@@ -490,7 +458,6 @@ async function playCachedFileById(record){
   const video = document.getElementById('video');
   if(!video){ try{ URL.revokeObjectURL(src); }catch(e){} return; }
 
-  // 统一由 OFFLINE._blobUrls 管理，切视频/关闭播放器时一起释放
   if(typeof releaseOfflineBlobs === 'function') releaseOfflineBlobs();
   if(isBlob) OFFLINE._blobUrls = [src];
 
@@ -548,7 +515,6 @@ async function playCachedFileById(record){
   toast(record.remote ? '▶ 正在播放（在线缓存）' : '▶ 正在播放本地视频');
 }
 
-/* ---------------- 钩子：取消、打开弹窗 ---------------- */
 (function hookCancelCache(){
   const orig = window.cancelCurrentCache;
   if(typeof orig !== 'function') return;
@@ -584,14 +550,12 @@ async function playCachedFileById(record){
   };
 })();
 
-/* ---------------- 启动 ---------------- */
 if(document.readyState === 'loading'){
   document.addEventListener('DOMContentLoaded', function(){ dlHealthCheck(); });
 }else{
   dlHealthCheck();
 }
 console.log('[澪鸢] 链接直下（yt-dlp）模块已加载');
-/* ================== 保存位置：应用片库 / 本机文件夹 ================== */
 const DL_DEST_KEY = 'ly_dl_dest_dir_v1';
 
 function dlHasNative(){
@@ -628,7 +592,6 @@ function dlDestRender(){
   }
   if(!local) return;
   if(!dir){
-    // 第一次切到「本机文件夹」：用系统下载目录下的 澪鸢 作为默认值
     fetch(DL_API + '/dirs', { cache: 'no-store' })
       .then(r => r.json())
       .then(d => {
@@ -645,13 +608,11 @@ function dlPickFolder(){
     window.chrome.webview.postMessage({ type: 'ly-pick-folder', current: dlDestGetDir() });
     return;
   }
-  // 浏览器里没有系统目录选择框：让用户直接填/粘贴一个路径
   const cur = dlDestGetDir();
   const v = window.prompt('输入保存视频的文件夹路径（不存在会自动创建）', cur || 'D:\\视频\\澪鸢');
   if(v && v.trim()) dlDestSetDir(v.trim());
 }
 
-// 桌面版把用户选好的文件夹回传过来
 function dlOnNativeMessage(data){
   if(!data || typeof data !== 'object') return;
   if(data.type === 'ly-folder' && data.path){
@@ -665,7 +626,6 @@ if(dlHasNative()){
 }
 window.addEventListener('message', function(ev){ dlOnNativeMessage(ev.data); });
 
-/* 下载完成后：导出到本机文件夹 */
 async function dlExportToLocal(job, dir){
   const title = job.title || '链接视频';
   if(!dir) return dlAbort('没有指定保存文件夹');
@@ -693,11 +653,9 @@ async function dlExportToLocal(job, dir){
   setTimeout(() => setCacheToast(false), 1800);
   toast('✅ 已保存：' + title.slice(0, 18));
 
-  // 桌面版顺手把文件夹弹出来（找不到就只提示路径）
   if(dlHasNative()){
     try{ window.chrome.webview.postMessage({ type: 'ly-open-folder', path: dir }); }catch(e){}
   }
-  // 成品已经落到用户磁盘，服务器那份临时文件删掉省空间
   fetch(DL_API + '/item?id=' + encodeURIComponent(job.id), { method: 'DELETE' }).catch(() => {});
 
   LINK_DL.active = null;

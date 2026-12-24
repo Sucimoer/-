@@ -1,8 +1,3 @@
-/* ═══════════════════════════════════════════════════════════════
- * 澪鸢增强模块：观影派对 / 弹幕 / 离线缓存
- * ═══════════════════════════════════════════════════════════════ */
-
-/* ============ 0. 通用工具 ============ */
 function lyGuestId(){
   let id = '';
   try{ id = localStorage.getItem('lingyuan_guest_id_v1') || ''; }catch(e){}
@@ -30,9 +25,6 @@ function lyMyAvatar(){
   return '👤';
 }
 
-/* ═══════════════════════════════════════════════════════════════
- * 1. 观影派对
- * ═══════════════════════════════════════════════════════════════ */
 const PARTY = {
   channel: null,
   roomId: '',
@@ -288,9 +280,6 @@ function partyCopyCode(){
     .catch(() => prompt('手动复制房间号：', PARTY.roomId));
 }
 
-/* ═══════════════════════════════════════════════════════════════
- * 2. 弹幕
- * ═══════════════════════════════════════════════════════════════ */
 const DANMAKU = {
   enabled: true,
   list: [],
@@ -361,7 +350,7 @@ async function loadDanmakuForCurrent(){
         });
         DANMAKU.list = [...merged.values()].sort((a,b) => a.time - b.time);
       }
-    }catch(e){ /* 表可能未创建，静默 */ }
+    }catch(e){  }
   }
   startDanmakuLoop();
 }
@@ -369,7 +358,7 @@ async function loadDanmakuForCurrent(){
 function startDanmakuLoop(){
   stopDanmakuLoop();
   let lastT = -1;
-  let cursor = 0; // 列表按时间有序，用游标避免每 250ms 全量遍历
+  let cursor = 0;
   DANMAKU.loopTimer = setInterval(() => {
     if(!DANMAKU.enabled) return;
     const v = document.getElementById('video');
@@ -379,7 +368,6 @@ function startDanmakuLoop(){
     if(lastT >= 0 && (t < lastT - 1.5 || t > lastT + 3)){
       clearDanmakuLayer();
       cursor = 0;
-      // 回退/跳转后重置展示标记，让该位置的弹幕重新出现
       DANMAKU.list.forEach(d => { d._shown = false; });
     }
     lastT = t;
@@ -387,18 +375,17 @@ function startDanmakuLoop(){
     if(v.paused) return;
 
     const list = DANMAKU.list;
-    // 【优化】从上次位置附近继续扫描（兼容播放中新插入的弹幕，回看 30 条）
     const backStart = Math.max(0, cursor - 30);
     let i = backStart;
     for(; i < list.length; i++){
       const d = list[i];
-      if(d.time > lastT + 0.15) break; // 已排序，后面的都还没到时间
+      if(d.time > lastT + 0.15) break;
       if(d._shown) continue;
       if(d.time < lastT - 0.6){ d._shown = true; continue; }
       d._shown = true;
       renderDanmakuItem(d);
     }
-    if(i > cursor) cursor = i; // 只前进，不回退
+    if(i > cursor) cursor = i;
   }, 250);
 }
 
@@ -408,7 +395,7 @@ function stopDanmakuLoop(){
 
 function renderDanmakuItem(d){
   if(!DANMAKU.enabled) return;
-  if(danmakuBlocked(d)){ d._shown = true; return; } // 【新功能】屏蔽词/屏蔽用户不渲染
+  if(danmakuBlocked(d)){ d._shown = true; return; }
   const layer = document.getElementById('danmakuLayer');
   if(!layer || !d || !d.text) return;
 
@@ -441,7 +428,6 @@ function renderDanmakuItem(d){
   }, dur * 1000 + 200);
 }
 
-/* ---------- 弹幕屏蔽（新功能） ---------- */
 function danmakuBlockList(){
   try{ return JSON.parse(localStorage.getItem('lingyuan_danmaku_block_v1') || '{"words":[],"users":[]}'); }
   catch(e){ return { words: [], users: [] }; }
@@ -552,9 +538,6 @@ async function sendDanmaku(text){
   }catch(e){}
 }
 
-/* ═══════════════════════════════════════════════════════════════
- * 3. 离线缓存
- * ═══════════════════════════════════════════════════════════════ */
 const OFFLINE = {
   dbName: 'lingyuan_offline_v1',
   store:  'episodes',
@@ -736,10 +719,9 @@ async function cacheCurrentEpisode(){
     const res = await fetch(proxyUrl(url), { signal: abortCtrl.signal });
     if(!res.ok) throw new Error('m3u8 HTTP ' + res.status);
     const text = await res.text();
-    let m3u8Text = text; // 【修复】记录"实际用于播放分片的清单"，多码率时必须是子清单
+    let m3u8Text = text;
     let parsed = parseM3U8(text, url);
 
-    // 【优化】多码率主清单：自动选最高清晰度的子清单继续缓存，不再直接拒绝
     if(parsed.hasVariant){
       const vs = parsed.variants || [];
       const best = vs.reduce((a, b) => {
@@ -763,7 +745,6 @@ async function cacheCurrentEpisode(){
 
     const total = parsed.segs.length;
 
-    // ① 断点续传：先扫描已下载的分片
     const doneSet = new Set();
     let totalBytes = 0;
     const CHECK_BATCH = 50;
@@ -779,7 +760,6 @@ async function cacheCurrentEpisode(){
     let doneCount = doneSet.size;
     if(doneCount) toast('检测到已缓存 ' + doneCount + ' 个分片，继续下载剩余部分');
 
-    // ② 单分片下载：30s 超时 + 3 次指数退避重试
     const SEG_TIMEOUT = 30000;
     const RETRY       = 3;
     async function fetchSeg(u, signal){
@@ -791,7 +771,7 @@ async function cacheCurrentEpisode(){
         const onAbort = () => ctrl.abort();
         signal.addEventListener('abort', onAbort);
         try{
-          const r = await fetch(proxyUrl(u), { signal: ctrl.signal }); // 【修复】经本地代理，避开视频站 CORS
+          const r = await fetch(proxyUrl(u), { signal: ctrl.signal });
           if(!r.ok) throw new Error('HTTP ' + r.status);
           const b = await r.blob();
           if(!b || !b.size) throw new Error('空分片');
@@ -808,7 +788,6 @@ async function cacheCurrentEpisode(){
       throw lastErr;
     }
 
-    // ③ 边下边写 IndexedDB，失败只记录，不中断全部
     const CONCURRENCY = 8;
     const startPct = 5, endPct = 95;
     let cursor = 0;
@@ -837,7 +816,6 @@ async function cacheCurrentEpisode(){
 
     if(OFFLINE._cancel) throw new Error('__CANCEL__');
 
-    // ④ 失败分片统一重试一轮
     if(failedIdx.length){
       setCacheToast(true, '重试 ' + failedIdx.length + ' 个失败分片…', 96);
       const retryList = failedIdx.splice(0);
@@ -851,13 +829,11 @@ async function cacheCurrentEpisode(){
       }
     }
 
-    // ⑤ 仍有失败：保留已完成部分，下次点缓存可续传
     if(failedIdx.length){
       setCacheToast(false);
       throw new Error(failedIdx.length + ' 个分片失败（已保留 ' + doneCount + ' 个，下次点缓存可续传）');
     }
 
-    // ⑥ fMP4 初始化段
     let mapBlob = null;
     if(parsed.mapUri){
       setCacheToast(true, '正在下载初始化段…', 96);
@@ -878,7 +854,7 @@ async function cacheCurrentEpisode(){
       pic: state.current.vod_pic || '',
       epIdx: state.epIdx || 0,
       epName: ep.name || ('第' + (state.epIdx + 1) + '集'),
-      m3u8: m3u8Text, /* 【修复】必须是实际解析分片用的清单（多码率时为子清单） */
+      m3u8: m3u8Text,
       segCount: parsed.segs.length,
       totalBytes,
       hasInit: !!mapBlob,
@@ -911,9 +887,7 @@ function fmtBytes(n){
 async function playCachedEpisodeById(id){
   const record = await offlineGet(id);
   if(!record) return toast('缓存不存在');
-  // 链接直下进来的整段视频（kind:'file'）不是 m3u8 分片，直接走 video.src
   if(record.kind === 'file' && typeof playCachedFileById === 'function') return playCachedFileById(record);
-  // 【优化】分批并行读取分片，避免数百个分片串行等待
   const blobs = new Array(record.segCount);
   const CHUNK = 24;
   for(let s = 0; s < record.segCount; s += CHUNK){
@@ -1089,10 +1063,6 @@ function releaseOfflineBlobs(){
   OFFLINE._blobUrls = [];
 }
 
-/* ═══════════════════════════════════════════════════════════════
- * 4. 集成钩子
- * ═══════════════════════════════════════════════════════════════ */
-
 (function hookPlayEpisode(){
   if(typeof window.playEpisode !== 'function') return;
   const orig = window.playEpisode;
@@ -1180,8 +1150,6 @@ async function renderOfflineInProfile(box){
 
   const totalBytes = records.reduce((s, r) => s + (r.totalBytes || 0), 0);
 
-  /* 【新增】离线页顶部的操作条：链接直下入口 + 全部清除
-     （链接直下走的是弹窗里的输入框，这里只负责把入口露出来） */
   const isDesk = !!(window.__LY_DESKTOP_WEBVIEW__ || (window.chrome && window.chrome.webview));
   const barHtml = (n, bytes) => `<div class="pf-bar">
     <span class="pf-bar-t">共 <b>${n}</b> 集 · <b>${bytes}</b> · 保存在本机</span>
