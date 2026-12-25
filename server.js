@@ -11,6 +11,7 @@ const { URL } = require('url');
 const { Readable } = require('stream');
 const os = require('os');
 const appSources = require('./app-sources.js');
+const homeFeed = require('./home-feed.js');
 
 const ROOT = __dirname;
 const BOOT_REV = 'engine-v3';
@@ -1587,6 +1588,15 @@ const server = http.createServer(function (req, res) {
     return;
   }
 
+  if (url.pathname === '/api/home' || url.pathname.indexOf('/api/home/') === 0 || url.pathname === '/api/detail' || url.pathname === '/api/rank') {
+    try {
+      if (homeFeed.handle(req, res, url)) return;
+    } catch (e) {
+      try { sendJson(res, 200, { ok: false, error: 'home-feed: ' + (e && e.message || e) }); } catch (_) {}
+      return;
+    }
+  }
+
   if (url.pathname === '/proxy') {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, {
@@ -1636,6 +1646,7 @@ server.listen(PORT, function () {
   }, 3000);
   dlCleanup();
   console.log('链接直下: 正在检测 yt-dlp…');
+  try { homeFeed.startAutoRefresh(); } catch (e) { console.warn('[home] 自动刷新启动失败: ' + e.message); }
 });
 
 setInterval(dlCleanup, 30 * 60 * 1000).unref();

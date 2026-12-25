@@ -442,6 +442,8 @@ function applyView(id){
   document.body.classList.toggle('on-home', id === 'view-home');
   document.body.classList.remove('top-solid');
   window.scrollTo(0, 0);
+  if(id !== 'view-discover' && typeof window.dcPause === 'function'){ try{ window.dcPause(); }catch(e){} }
+  if(typeof window.syncBottomNav === 'function'){ try{ window.syncBottomNav(); }catch(e){} }
 }
 function showView(id, pushHistory = true){
   if(id !== 'view-detail') stopVideo();

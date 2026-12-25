@@ -13,6 +13,12 @@ window.addEventListener('unhandledrejection', function(e){
   try{
     var bar = document.getElementById('globalErrBar');
     var msg = document.getElementById('globalErrMsg');
+    var r0 = e.reason || {};
+    var m0 = String(r0.message || r0.name || r0 || '');
+    if(/BodyStreamBuffer was aborted|AbortError|The operation was aborted|The play\(\) request was interrupted|The user aborted a request/i.test(m0)){
+      if(window.console) console.debug('[澪鸢] 已忽略中断类拒绝:', m0);
+      return;
+    }
     if(bar && msg){
       var r = e.reason || {};
       msg.textContent = 'Promise 未捕获：' + (r.message || r.toString() || '未知');

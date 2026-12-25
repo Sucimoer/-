@@ -37,7 +37,7 @@
   function computeTab(){
     var view = activeViewId();
     if(view === 'view-home') lastMainTab = 'home';
-    else if(view === 'view-recommend') lastMainTab = 'recommend';
+    else if(view === 'view-recommend' || view === 'view-discover') lastMainTab = 'recommend';
     else if(view === 'view-profile') lastMainTab = 'profile';
     return lastMainTab;
   }
@@ -107,8 +107,12 @@
 
     if(tab === 'recommend'){
       closePanelIfOpen();
-      if(typeof showView === 'function') showView('view-recommend', false);
-      renderRecommend();
+      if(typeof openDiscover === 'function'){
+        openDiscover();
+      }else if(typeof showView === 'function'){
+        showView('view-recommend', false);
+        renderRecommend();
+      }
       try{ window.scrollTo(0, 0); }catch(e){}
       paintTab('recommend');
       return;
@@ -357,4 +361,9 @@
 
   if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
+
+  window.syncBottomNav = function(){
+    if(syncRaf){ try{ cancelAnimationFrame(syncRaf); }catch(e){} syncRaf = 0; }
+    syncNav();
+  };
 })();

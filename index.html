@@ -17,16 +17,17 @@
 <link rel="dns-prefetch" href="https://unpkg.com">
 <link rel="dns-prefetch" href="https://cdn.staticfile.org">
 
-<link rel="stylesheet" href="css/style.css?v=20261222">
-<link rel="stylesheet" href="css/ai.css?v=20261222">
-<link rel="stylesheet" href="css/enhanced.css?v=20261222">
-<link rel="stylesheet" href="css/announcement.css?v=20261222">
+<link rel="stylesheet" href="css/style.css?v=20261224">
+<link rel="stylesheet" href="css/ai.css?v=20261224">
+<link rel="stylesheet" href="css/enhanced.css?v=20261224">
+<link rel="stylesheet" href="css/announcement.css?v=20261224">
 
-<link rel="stylesheet" href="css/mobile.css?v=20261222">
+<link rel="stylesheet" href="css/mobile.css?v=20261224">
+<link rel="stylesheet" href="css/discover.css?v=20261225">
 
-<script src="js/lib-ready.js?v=20261222"></script>
+<script src="js/lib-ready.js?v=20261224"></script>
 
-<script src="js/core/snapshot.js?v=20261222"></script>
+<script src="js/core/snapshot.js?v=20261224"></script>
 </head>
 <body>
 
@@ -43,6 +44,9 @@
     <img class="mark" src="picture/kuangsan.webp" alt="logo">
     <span>澪鸢</span>
   </div>
+  <button class="nav-rec" id="navRec" type="button" onclick="openDiscover()" title="推荐片单">
+    <i class="nr-dot"></i>推荐
+  </button>
   <div class="search-wrap">
     <div class="searchbar">
       <input id="kw" type="text" placeholder="搜索影片、演员、导演…" autocomplete="off">
@@ -72,6 +76,54 @@
 
       <div class="hb-thumbs" id="hbThumbs"></div>
     </section>
+  </div>
+
+  <div id="view-discover" class="view">
+
+    <section class="dc-hero" id="dcHero">
+      <div class="dch-stage" id="dchStage"></div>
+
+      <div class="dch-inner">
+        <div class="dch-tags" id="dchTags"></div>
+        <h1 class="dch-title" id="dchTitle"></h1>
+        <p class="dch-meta" id="dchMeta"></p>
+        <p class="dch-desc" id="dchDesc"></p>
+        <div class="dch-actions">
+          <button class="dch-play" id="dchPlay" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M8 5v14l11-7z"/></svg> 立即播放
+          </button>
+          <button class="dch-more" id="dchMore" type="button">查看详情</button>
+        </div>
+      </div>
+
+      <button class="dch-arrow prev" id="dchPrev" type="button" aria-label="上一个">‹</button>
+      <button class="dch-arrow next" id="dchNext" type="button" aria-label="下一个">›</button>
+      <div class="dch-dots" id="dchDots"></div>
+    </section>
+
+    <div class="dc-body">
+      <div class="dc-toolbar">
+        <div class="dc-toolbar-l">
+          <h2>推荐片单</h2>
+          <span class="dc-updated" id="dcUpdated"></span>
+        </div>
+        <div class="dc-tools">
+          <div class="dc-plat" id="dcPlat" role="group" aria-label="榜单来源">
+            <button class="dc-plat-btn on" type="button" data-src="bili">B站</button>
+            <button class="dc-plat-btn" type="button" data-src="douban">豆瓣</button>
+            <button class="dc-plat-btn" type="button" data-src="iqiyi">爱奇艺</button>
+          </div>
+          <div class="dc-sort" id="dcSort">
+            <button class="dc-sort-btn on" type="button" data-sort="hot">人气优先</button>
+            <button class="dc-sort-btn" type="button" data-sort="new">最新优先</button>
+          </div>
+          <button class="dc-refresh" id="dcRefresh" type="button">↻ 换一批</button>
+        </div>
+      </div>
+
+      <div id="dcRows"></div>
+      <div class="dc-foot" id="dcFoot"></div>
+    </div>
   </div>
 
   <div id="view-recommend" class="view">
@@ -791,30 +843,31 @@
   </div>
 </section>
 
-<script src="announcement.js?v=20261222"></script>
+<script src="announcement.js?v=20261224"></script>
 
-<script src="js/core/core.js?v=20261222"></script>
-<script src="js/core/account.js?v=20261222"></script>
-<script src="js/core/ui.js?v=20261222"></script>
-<script src="js/core/player.js?v=20261222"></script>
-<script src="js/core/search.js?v=20261222"></script>
+<script src="js/core/core.js?v=20261225"></script>
+<script src="js/core/account.js?v=20261224"></script>
+<script src="js/core/ui.js?v=20261224"></script>
+<script src="js/core/player.js?v=20261224"></script>
+<script src="js/core/search.js?v=20261224"></script>
 
-<script src="js/core/net-boost.js?v=20261222.2"></script>
-<script src="js/core/profile.js?v=20261222"></script>
-<script src="js/ai.js?v=20261222"></script>
-<script src="js/enhanced.js?v=20261222"></script>
-<script src="js/offline-link.js?v=20261222"></script>
-<script src="js/source-finder.js?v=20261222"></script>
-<script src="js/core/line-health.js?v=20261222"></script>
-<script src="js/announcement.js?v=20261222"></script>
+<script src="js/core/net-boost.js?v=20261224"></script>
+<script src="js/core/profile.js?v=20261224"></script>
+<script src="js/core/discover.js?v=20261225"></script>
+<script src="js/ai.js?v=20261224"></script>
+<script src="js/enhanced.js?v=20261224"></script>
+<script src="js/offline-link.js?v=20261224"></script>
+<script src="js/source-finder.js?v=20261224"></script>
+<script src="js/core/line-health.js?v=20261224"></script>
+<script src="js/announcement.js?v=20261224"></script>
 
-<script src="js/mobile-nav.js?v=20261222"></script>
+<script src="js/mobile-nav.js?v=20261224"></script>
 
-<script src="js/desktop-chrome.js?v=20261222"></script>
+<script src="js/desktop-chrome.js?v=20261224"></script>
 <script>
 if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){
   window.addEventListener('load', function(){
-    navigator.serviceWorker.register('./sw.js').catch(function(){});
+    navigator.serviceWorker.register('./sw.js?v=20261224').catch(function(){});
   });
 }
 </script>
